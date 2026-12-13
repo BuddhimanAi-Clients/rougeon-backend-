@@ -3,6 +3,7 @@ import { envVariables } from '../../configs/env.config.js';
 import { logger } from '../../configs/logger.config.js';
 import { AppError } from './app-error.js';
 import { mapPrismaError } from './prisma-error.js';
+import { redactPath } from './redact.js';
 
 function isMalformedJsonError(error: unknown): error is SyntaxError & { status: 400 } {
   return (
@@ -53,7 +54,7 @@ export const errorHandler: ErrorRequestHandler = (
 
   logger.error('Unexpected request error', {
     method: request.method,
-    path: request.originalUrl,
+    path: redactPath(request.originalUrl),
     userId: request.auth?.user.id,
     error:
       error instanceof Error
