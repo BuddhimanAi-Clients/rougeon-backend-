@@ -2,6 +2,9 @@
 **Supersedes:** original ROGUEON PRD (schema + auth + payments sections) and reconciles it with the CTO Technical Proposal.
 **Scope:** Backend engineering — database, auth, payments, cart/checkout, and stock sync. Folder/module structure is covered separately.
 
+
+> **Status note (December 2026):** this PRD records the original product requirements. The system has since grown (Admin-managed payment QR, cash on delivery, live Nepal Can Move delivery pricing and booking, shared customer membership, POS split payment, bulk catalogue import). For the current data model see `schema.md`; for current routes see `admin.md`, `pos.md` and `web.md`. Where this file and those disagree, those win.
+
 ---
 
 ## 1. Objective

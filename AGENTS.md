@@ -86,10 +86,12 @@ The intended top-level source ownership is:
 ```text
 src/
 ├── configs/    # environment, logger and application configuration
-├── shared/     # shared authentication, products and inventory logic
+├── shared/     # shared auth, products, inventory, customers/membership, shipping (NCM), email, media
 ├── admin/      # completed Admin API
 ├── pos/        # completed POS API, owned by the other backend developer
-├── web/        # Website cart, wishlist, addresses, checkout, orders and payments
+├── web/        # Website cart, wishlist, addresses, checkout, orders, payments and customer profile
+├── workers/    # background processes (email outbox worker)
+├── scripts/    # one-off CLI scripts (first Admin bootstrap)
 ├── app.ts      # Express application construction and router mounting
 └── server.ts   # application startup and server listening
 ```
@@ -108,7 +110,7 @@ The intended top-level route prefixes are:
 
 * `/api/v1/admin/*` — Admin API
 * `/api/v1/pos/*` — POS API
-* `/api/v1/*` — shared or Website API routes
+* `/api/v1/*` — shared or Website API routes (including `/shipping/*` and the NCM webhook under `/integrations/ncm/*`)
 
 `app.ts` should mount each top-level router once.
 
@@ -393,7 +395,7 @@ When adding or changing environment variables:
 * Update setup documentation when necessary
 * Never add real secrets to `.env.example`
 
-Website checkout receives static QR payment configuration from validated backend environment variables. Keep the QR image itself in object/media storage and configure only its URL and public merchant instructions in the backend. Do not hardcode payment configuration in frontend responses or persist the image binary in PostgreSQL.
+Payment QR configuration is managed by Admin (`src/admin/payment-settings/`, table `payment_qr_configurations`); exactly one configuration is active and Website checkout and the POS both read it. The QR image lives in Cloudflare R2; PostgreSQL stores only its key, URL and merchant details. Do not hardcode payment configuration in frontends or persist image binaries in PostgreSQL.
 
 Local `.env` files must not be committed.
 

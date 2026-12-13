@@ -238,7 +238,17 @@ GET /api/v1/shipping/branches
 GET /api/v1/shipping/quote?branch=BIRATNAGAR
 ```
 
-Public. `branches` returns the Nepal Can Move delivery areas (`name`, `district`, `province`, `areas`), cached server-side for 12 hours. `quote` returns `{ branch, deliveryFee }` where `deliveryFee` is the single amount the customer pays: NCM's live rate from the store's pickup branch plus the store collection charge. The split is never sent to the storefront.
+Public. `branches` returns the Nepal Can Move delivery areas (`name`, `district`, `province`, `areas`), cached server-side for 12 hours. `quote` returns `{ branch, deliveryFee, options }`. `deliveryFee` is the home-delivery price; `options` lists every way the parcel can reach the customer, each with its own price:
+
+```json
+{ "data": { "branch": "BIRATNAGAR", "deliveryFee": "180.00",
+  "options": [ { "deliveryType": "Door2Door", "deliveryFee": "180.00" },
+               { "deliveryType": "Door2Branch", "deliveryFee": "130.00" } ] } }
+```
+
+`Door2Door` is home delivery; `Door2Branch` means the customer collects the parcel from the NCM branch. `options` holds only `Door2Door` when `SHIPPING_RATE_MODE=flat`, or when NCM cannot price branch collection. Each price is NCM's live rate from the store's pickup branch plus the store collection charge; the split is never sent to the storefront.
+
+Checkout accepts `deliveryType` (`Door2Door` or `Door2Branch`, default `Door2Door` so older clients keep home delivery). The order is charged the chosen option's price and stores it as `shippingDeliveryType`, which Admin then uses as the default when booking the parcel.
 
 Addresses accept an optional `ncmBranch` (must match a branch name). Guest checkout sends `guest.ncmBranch`. With `SHIPPING_RATE_MODE=ncm`, checkout fails with `422 DELIVERY_AREA_REQUIRED` when no area is set, `422 DELIVERY_AREA_INVALID` for an unknown one, and `503 SHIPPING_RATE_UNAVAILABLE` when NCM cannot be reached and no cached rate exists. The order stores the area as `shippingBranch`, which prefills courier booking in Admin.
 
@@ -293,9 +303,13 @@ The request never contains `cartId`.
 
 ```json
 {
-  "shippingAddressId": "address_123"
+  "shippingAddressId": "address_123",
+  "paymentMethod": "qr",
+  "deliveryType": "Door2Door"
 }
 ```
+
+`paymentMethod` is `qr` (default) or `cod`. `deliveryType` is `Door2Door` (default) or `Door2Branch`.
 
 The selected address must belong to the authenticated customer.
 
@@ -307,8 +321,11 @@ The selected address must belong to the authenticated customer.
     "name": "Samyak Raj Subedi",
     "phone": "98XXXXXXXX",
     "fullAddress": "Itahari-...",
-    "city": "Itahari"
-  }
+    "city": "Itahari",
+    "ncmBranch": "ITAHARI"
+  },
+  "paymentMethod": "cod",
+  "deliveryType": "Door2Branch"
 }
 ```
 
@@ -343,21 +360,15 @@ Explicit checkout idempotency keys are out of scope for the MVP. Duplicate-order
 
 ### Shipping fee
 
-The server calculates `shippingFee`; the frontend never supplies it. The exact flat or city-based calculation must be confirmed before implementation. Until confirmed, do not invent a shipping-fee formula.
+The server calculates `shippingFee`; the frontend never supplies it. With `SHIPPING_RATE_MODE=ncm` (default) it is the live Nepal Can Move rate for the chosen delivery area and delivery type plus `NCM_PICKUP_FEE`; with `flat` it is `SHIPPING_FEE` plus `NCM_PICKUP_FEE`. See "Delivery areas and delivery fee" above.
 
-### Static QR configuration
+### Cash on delivery
 
-The QR image is stored in Cloudinary/S3 or equivalent media storage. Its public URL and merchant instructions are supplied through validated backend environment variables:
+With `paymentMethod: "cod"` the customer pays an advance by QR — the active QR configuration's `codMerchandiseAdvancePercent` of the merchandise — and Nepal Can Move collects the rest (`codCollectionAmount`) on delivery. Payment pages, order details and receipts show both amounts.
 
-```env
-PAYMENT_QR_IMAGE_URL=
-PAYMENT_PROVIDER_NAME=
-PAYMENT_ACCOUNT_NAME=
-PAYMENT_ACCOUNT_IDENTIFIER=
-PAYMENT_INSTRUCTIONS=
-```
+### Payment QR configuration
 
-The QR is not stored as binary data in PostgreSQL and is not hardcoded in the frontend. No Admin QR-management endpoint exists in v1.
+The QR is managed in Admin > Payment settings (`/api/v1/admin/payment-settings/qr-configurations`) and stored in Cloudflare R2; exactly one configuration is active. Checkout requires an active configuration and snapshots it on the payment attempt (`payments.qrConfigurationId`). The earlier `PAYMENT_QR_*` environment variables are no longer used.
 
 ### Checkout response
 
@@ -515,7 +526,7 @@ Before implementing the Website API, update the actual Prisma schema and migrati
 7. Enforce that a cart has exactly one owner: user or guest session.
 8. Add immutable delivery snapshot fields to Orders for both guest and authenticated checkout.
 9. Add immutable product/variant display snapshot fields to OrderItems while preserving `variantId` and snapshotted price.
-10. Add and validate static QR environment variables and update `.env.example`.
+10. Add and validate static QR environment variables and update `.env.example`. *(Since replaced by the Admin-managed `payment_qr_configurations` table.)*
 
 Schema changes must preserve existing Admin/POS behavior. Update Admin order reads where necessary to consume Order snapshots and the new Payment status without changing Admin route contracts.
 
@@ -692,11 +703,16 @@ Cover at least:
 
 ---
 
-## 17. Open decision
+## 17. Resolved: shipping fee
 
-Before implementing checkout totals, confirm the shipping-fee rule:
+The shipping-fee question is settled: delivery is priced live from Nepal Can Move per delivery area and delivery type, with a flat-fee fallback (`SHIPPING_RATE_MODE=flat`). No frontend-provided shipping fee is trusted.
 
-- Flat fee configured by the backend, or
-- City-based fee mapping.
+## 18. Customer profile and membership sign-up
 
-No frontend-provided shipping fee is trusted.
+```http
+POST /api/v1/customers/membership-signup   save membership details at sign-up (linked after email verification)
+GET  /api/v1/customers/me                  the signed-in customer's profile, tier and yearly spend
+PUT  /api/v1/customers/me                  update name, phone and birthday (AD or BS)
+```
+
+Requires a signed-in customer. The profile is the same `customer_profiles` row the POS uses, so purchases in store and online count toward one membership.

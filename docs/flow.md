@@ -68,27 +68,29 @@ A guest never has a `userId` anywhere in their request context — only a `sessi
 1. User clicks checkout. Frontend collects delivery details:
    - **Guest:** name, phone, full address, city — entered fresh, not saved.
    - **Logged-in:** select a saved `addresses` row, or add a new one.
+   - **Both:** a Nepal Can Move delivery area, home delivery or branch collection (`deliveryType`), and QR or cash on delivery (`paymentMethod`). The storefront shows prices from `GET /shipping/quote`.
 2. `POST /checkout` — request includes the cart reference (guest `sessionId` or `userId` resolves it server-side) and either `shippingAddressId` (logged-in) or the guest address fields.
 3. Backend, inside this request:
    - Validates stock is available for every item in the cart.
    - Snapshots each variant's current price into `order_items.price`.
    - Creates the `orders` row (`status: pending`, `paymentStatus: unpaid`) and `order_items` rows, from **the entire cart** (v1 has no partial-checkout — customer removes unwanted items from the cart first if they don't want everything).
-   - Creates a `payments` row (`status: pending_verification`, `amount` = order total).
+   - Prices delivery server-side (live NCM rate + store collection charge) and applies any membership discount.
+   - Creates a `payments` row (`status: awaiting_proof`, `amount` = order total, or the QR advance for COD) linked to the active QR configuration.
    - **No stock is deducted at this point.**
-4. Response returns `orderId` and QR data (amount + static QR image reference).
+4. Response returns the order and payment instructions (amount + the active QR image set in Admin > Payment settings).
 
 ### 2.5 Payment
-5. Frontend displays the static QR and the amount due.
+5. Frontend displays the QR and the amount due (for COD, the advance now and the amount to pay the courier).
 6. User scans the QR in their own banking/UPI app and pays externally — the backend has no visibility into this step happening.
-7. User uploads a screenshot of their payment confirmation → `POST /payments/:orderId/proof` — file goes to S3/Cloudinary, `payments.screenshotUrl` is updated.
+7. User uploads a screenshot of their payment confirmation → `POST /orders/:id/payment-proof` — the file is stored privately in Cloudflare R2 and the payment moves to `pending_verification`.
 8. Order now sits waiting: `orders.status: pending`, `orders.paymentStatus: unpaid`, `payments.status: pending_verification`.
 
 ### 2.6 Verification → confirmation
-9. Admin verifies manually (see Section 1.3). On confirmation, stock decrements, order status updates to `confirmed`, and the customer is notified (exact notification channel — email/in-app — TBD).
+9. Admin verifies manually (see Section 1.3). On confirmation, stock decrements, order status updates to `confirmed`, and the customer receives one branded email with the confirmation and itemised receipt. Admin then books the parcel with Nepal Can Move; courier status updates arrive by webhook.
 
 ### 2.7 Post-purchase
 - Logged-in customers can view order history and track status via `orders.status`.
-- Guests have no account to view history against — order confirmation/tracking would need to be handled via the `orderNumber` + some lookup mechanism (e.g. a "track my order" page by order number + phone) if this is wanted — currently not explicitly scoped.
+- Guests can view their orders from the same browser: the guest-session cookie hash stored on the order proves ownership. There is no cross-device lookup by order number.
 
 ---
 

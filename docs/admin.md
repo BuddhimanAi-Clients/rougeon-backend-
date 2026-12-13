@@ -4,12 +4,28 @@ Scope: `/api/v1/admin/*` — everything the admin panel talks to. All routes und
 
 ---
 
-## 1. The 8 Admin Modules
+## 1. The Admin Modules
 
 Flat, all siblings, same depth — consistent with how `web/` and `pos/` are structured. No nesting.
 
 | Module | Owns |
 |---|---|
+| `staffs/` | staff account CRUD |
+| `categories/` | product category tree (create/edit/delete, nesting via `parentId`) and category photos |
+| `products/` | product CRUD (name, description, photos by colour, category, status, member-discount switch) |
+| `variants/` | variant CRUD (size, color, SKU, price) — created under a product, edited/deleted standalone |
+| `stock/` | restock, manual adjustment, inventory audit log |
+| `orders/` | website order management, manual payment verification, refunds |
+| `pos-sales/` | read-only view of POS sales log, offline-review resolution |
+| `dashboards/` | sales insight + low-stock alerts |
+| `payment-settings/` | payment QR images; exactly one active at a time |
+| `customers/` | customer directory, membership details, birthdays |
+| `membership-tiers/` | tier CRUD with version history |
+| `imports/` | bulk product import from an Excel file and photo folders |
+
+Courier booking (`POST /api/v1/admin/orders/:id/shipment/ncm`) is admin-only but lives in `src/shared/shipping/`, because checkout also uses that module.
+
+---|---|
 | `staffs/` | staff account CRUD |
 | `categories/` | product category tree (create/edit/delete, supports nesting via `parentId`) |
 | `products/` | product CRUD (name, description, images, category, status) |
@@ -39,12 +55,15 @@ POST   /api/v1/admin/categories          create category (optional parentId)
 GET    /api/v1/admin/categories          list categories (tree)
 PATCH  /api/v1/admin/categories/:id       edit
 DELETE /api/v1/admin/categories/:id       delete
+POST   /api/v1/admin/categories/:id/image  set/replace category photo (PNG)
+DELETE /api/v1/admin/categories/:id/image  remove category photo
 ```
 
 ### Products
 ```
 POST   /api/v1/admin/products                    create product
 GET    /api/v1/admin/products?categoryId=c2        list, filterable by category (also: status, search)
+GET    /api/v1/admin/products/options                standard sizes + colours in use
 GET    /api/v1/admin/products/:id                    get one
 PATCH  /api/v1/admin/products/:id                     edit
 DELETE /api/v1/admin/products/:id                      delete/archive
@@ -72,6 +91,9 @@ GET   /api/v1/admin/orders/:id                       order detail (includes scre
 PATCH /api/v1/admin/orders/:id/status                  update status, add tracking ref
 GET   /api/v1/admin/orders/pending-payments               filtered: payments.status = pending_verification
 PATCH /api/v1/admin/orders/:id/verify-payment                confirm or reject a payment
+GET   /api/v1/admin/orders/:id/payments/:paymentId/proof     stream the private payment screenshot
+PATCH /api/v1/admin/orders/:id/refund                         { action: request | complete, reason?, reference? }
+POST  /api/v1/admin/orders/:id/shipment/ncm                   book the parcel with Nepal Can Move (see below)
 ```
 
 ### POS sales log (read-only)
@@ -248,3 +270,43 @@ Body: `{ rows: [{ row, category, productName, description, colour, size, price, 
 ### PNG-only catalogue photos
 
 Product photos (`POST /admin/products/:id/images`) and category photos (`POST /admin/categories/:id/image`) accept PNG only. The check is on the file's real contents, so a renamed JPEG is refused with `400 PNG_REQUIRED`. The bulk import check reports every non-PNG picture in the photos folder as an error. Payment QR images and customer payment proofs still accept JPEG, PNG and WebP. Photos stored before this rule are left as they are.
+
+
+### Payment settings (QR)
+
+```
+GET   /api/v1/admin/payment-settings/qr-configurations               list QR images and history
+POST  /api/v1/admin/payment-settings/qr-configurations               upload a QR (multipart field `qr`, JPEG/PNG/WebP, up to 4 MB)
+POST  /api/v1/admin/payment-settings/qr-configurations/:id/activate  make this the one active QR
+PATCH /api/v1/admin/payment-settings/qr-configurations/:id           edit provider/account details and the COD advance %
+```
+
+The active configuration is what Website checkout and the POS counter show. Each Website payment attempt snapshots the configuration it used, and COD orders snapshot its `codMerchandiseAdvancePercent`.
+
+### Customers and birthdays
+
+```
+GET   /api/v1/admin/customers?search=&sort=&membershipTierId=|membershipStatus=none   directory with current-year spend
+GET   /api/v1/admin/customers/birthdays?mode=today|upcoming                           AD and BS birthdays
+GET   /api/v1/admin/customers/:id                                                     profile, membership years, history
+PATCH /api/v1/admin/customers/:id                                                     correct profile details
+```
+
+Customer profiles are shared by the Website and POS (see `schema.md`, `customer_profiles`).
+
+### Membership tiers
+
+```
+GET   /api/v1/admin/membership-tiers              list tiers
+POST  /api/v1/admin/membership-tiers              create a tier
+PATCH /api/v1/admin/membership-tiers/:id          edit; every change writes a new version and an audit row
+GET   /api/v1/admin/membership-tiers/:id/history  versions and audit trail
+```
+
+### Courier booking (Nepal Can Move)
+
+```
+POST /api/v1/admin/orders/:id/shipment/ncm
+```
+
+Body (all optional): `pickupBranch`, `destinationBranch`, `deliveryType` (`Door2Door`, `Branch2Door`, `Branch2Branch`, `Door2Branch`), `packageDescription`, `weightGrams`, `collectionAmount`. Defaults come from the order: the destination is the order's `shippingBranch` and the delivery type is the one the customer picked at checkout (`shippingDeliveryType`, home delivery or branch collection). For COD orders the collection amount is always the order's `codCollectionAmount`. Requires `NCM_API_TOKEN`. Status updates arrive at `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` and are stored in `shipment_events`.

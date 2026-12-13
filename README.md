@@ -1,7 +1,28 @@
 # ROGUEON Backend
 
 Shared TypeScript and Express backend for the ROGUEON Website, POS, and Admin
-applications.
+applications. ROGUEON is a clothing store in Nepal that sells online (website,
+guest or signed-in) and in store (POS), from one PostgreSQL database with one
+shared stock count.
+
+Related repositories (separate React + Vite apps that call this API):
+
+- `rogueon-admin` — Admin panel
+- `rougeon-pos` — in-store POS
+- `rougeon-website-` — customer storefront
+
+Detailed documentation lives in `docs/`: `prd.md` (original requirements),
+`schema.md` (data model), `flow.md` (business flows), `admin.md`, `pos.md` and
+`web.md` (routes per surface). `AGENTS.md` holds the rules for anyone, human or
+AI, changing this code.
+
+## Stack
+
+Node.js, TypeScript (ESM / NodeNext), Express 5, Prisma 6 + PostgreSQL,
+Better Auth (email + password, roles `customer` / `cashier` / `admin`), Zod,
+Redis + BullMQ (email queue), Resend (email), Cloudflare R2 (images),
+Nepal Can Move API (delivery pricing, booking, tracking), Winston logging,
+`node:test` for tests.
 
 ## Requirements
 
@@ -91,17 +112,18 @@ test real email delivery from localhost. Social-login and token-refresh
 routes are disabled; the active login method is email and password only.
 
 Self-service email signup always creates a `customer`. The API does not accept a
-client-supplied role. Until the Admin staff-management milestone is implemented,
-development staff roles can be assigned deliberately through Prisma Studio:
-
-```bash
-npm run prisma:studio
-```
+client-supplied role. Create cashiers and Admins from the Admin Staff page
+(`/api/v1/admin/staffs`).
 
 ## Commands
 
 ```bash
 npm run dev
+npm run worker:email
+npm run bootstrap:admin
+npm test              # unit + integration (needs TEST_DATABASE_URL)
+npm run test:unit
+npm run test:integration
 npm run typecheck
 npm run build
 npm start
@@ -125,6 +147,10 @@ All Admin routes are mounted under `/api/v1/admin` and require an authenticated
 - `/payment-settings` — QR image/history management; exactly one configuration is active
 - `/pos-sales` — read-only POS sale reporting
 - `/dashboards` — Website/POS sales totals and low-stock reporting
+- `/customers` — customer directory, membership details and birthdays
+- `/membership-tiers` — membership tiers with version history
+- `/imports` — bulk product import (Excel rows + photos by colour)
+- `/orders/:id/shipment/ncm` — book the parcel with Nepal Can Move
 
 Date-only Admin filters and dashboard ranges currently use UTC boundaries.
 
@@ -144,6 +170,7 @@ Public routes:
 - `GET /api/v1/categories`
 - `GET /api/v1/products`
 - `GET /api/v1/products/:slug`
+- `GET /api/v1/shipping/branches` and `GET /api/v1/shipping/quote?branch=`
 
 Guest/customer routes:
 
@@ -158,12 +185,15 @@ Customer-only routes:
 
 - `/api/v1/wishlist/*`
 - `/api/v1/addresses/*`
+- `/api/v1/customers/me` and `POST /api/v1/customers/membership-signup`
 - `GET /api/v1/orders`
 
 Website checkout prices delivery live from Nepal Can Move (`SHIPPING_RATE_MODE=ncm`,
 the default): the customer picks a delivery area (an NCM branch), the backend asks
 NCM for the rate from `NCM_DEFAULT_PICKUP_BRANCH` to that branch and adds the
-store's own collection charge (`NCM_PICKUP_FEE`, default `15.00`). Customers only
+store's own collection charge (`NCM_PICKUP_FEE`, default `15.00`). The customer
+also chooses home delivery (`Door2Door`) or collection from the branch
+(`Door2Branch`), each priced separately. Customers only
 ever see the combined amount as one Delivery line. `SHIPPING_RATE_MODE=flat`
 charges `SHIPPING_FEE` + `NCM_PICKUP_FEE` instead. Both components, their total
 and the chosen branch are snapshotted on every new order. COD orders additionally snapshot the configured
@@ -184,6 +214,13 @@ All POS routes require an authenticated `cashier` or `admin` session:
 - `GET /api/v1/pos/sales/:id` — get an owned sale
 - `POST /api/v1/pos/sync` — retry-safe ordered offline-sale synchronization
 - `GET /api/v1/pos/receipts/:saleId` — immutable receipt data for an owned sale
+- `GET /api/v1/pos/payment-qr` — the active payment QR for the counter
+- `/api/v1/pos/customers` — find, list and register members; birthdays
+- `/api/v1/pos/dashboard` — sales totals and low stock
+- `GET /api/v1/pos/membership-tiers` — active tiers
+
+Sales accept `paymentMethod` `cash`, `qr` or `split` (part cash, part QR) and an
+optional member (`customerProfileId`) for tier discounts.
 
 Authenticated cashier/admin requests to `GET /api/v1/products` receive exact
 variant `stockQty`; public and customer responses expose only `available`.

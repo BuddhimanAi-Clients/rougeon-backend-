@@ -6,7 +6,7 @@ Note: staff login goes through `shared/auth/` (same Better Auth flow as everyone
 
 ---
 
-## 1. The 3 POS Modules
+## 1. The POS Modules
 
 Flat, same depth, same pattern as `admin/`.
 
@@ -15,6 +15,10 @@ Flat, same depth, same pattern as `admin/`.
 | `sales/` | create a sale (+ items, atomic), list own sales, get one sale's detail |
 | `offline-sync/` | accept a batch of queued sales pushed after reconnect, commit in order |
 | `receipts/` | generate/fetch receipt data for a completed sale (print or digital) |
+| `customers/` | look up, list and register members at the counter; birthdays |
+| `dashboards/` | store sales totals and low-stock list (reuses the Admin dashboard service) |
+| `membership-tiers/` | read-only list of active tiers |
+| `payment-qr/` | the active payment QR for the counter |
 
 **Why sales/offline-sync/receipts are separate, not merged:**
 - `offline-sync` handles a fundamentally different shape of input (a *batch* of sales, not one) and different failure handling — a live sale either succeeds or fails cleanly; a sync batch can partially succeed, with row-level locking and negative-stock flagging for staff review.
@@ -207,3 +211,17 @@ tierName, waived }`, `customer { name, phone } | null`, `footerNote`, and per it
 `size`, `color`, `membershipDiscountEligible`, `discountAmount`. `storeInfo` gains `phone` and `pan`
 only when `STORE_PHONE` / `STORE_PAN` are configured. The POS renders it as an 80 mm (or 58 mm)
 thermal receipt.
+
+### Customers, dashboard and tiers at the counter
+
+```
+GET  /api/v1/pos/customers?search=&sort=          member directory (same query as Admin)
+POST /api/v1/pos/customers                        register a member (name, phone/email, birthday in AD or BS)
+GET  /api/v1/pos/customers/:id                    one member, with current tier
+GET  /api/v1/pos/customers/birthdays?mode=today|upcoming
+GET  /api/v1/pos/dashboard/sales?range=today|week|month   same shape as the Admin dashboard
+GET  /api/v1/pos/dashboard/low-stock?threshold=10
+GET  /api/v1/pos/membership-tiers                 active tiers
+```
+
+A sale can carry `customerProfileId`; the server then applies that member's tier discount (see above) and adds the sale to their yearly spend.

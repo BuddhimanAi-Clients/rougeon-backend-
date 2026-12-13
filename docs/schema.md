@@ -1,91 +1,191 @@
 # ROGUEON — Database Schema
 
-All tables in one shared Postgres database, used by website, POS, and admin. `stockQty` on `product_variants` is the single source of truth for stock, updated only through the shared `incrementStock()` / `decrementStock()` functions, with every change logged in `inventory_logs`.
+All tables live in one shared PostgreSQL database used by the Website, POS, and Admin. `stockQty` on `product_variants` is the single source of truth for stock. It changes only through the shared inventory functions in `src/shared/inventory/`, and every change is logged in `inventory_logs`.
 
-This supersedes the original PRD schema in the ways noted inline — primarily: `users` + `staff` merged into one `User` table (Better Auth, role-based), guest orders handled via inline fields instead of a saved address, and `payments` reshaped for the static-QR + manual-verification flow.
+`prisma/schema.prisma` is authoritative. This document explains it; when they disagree, the Prisma schema wins and this file should be updated. Money is `Decimal(12,2)` and percentages are `Decimal(5,2)` throughout.
+
+This supersedes the original PRD schema in the ways noted in the last section. The main differences: `users` + `staff` merged into one Better Auth `User` table, guest orders store their delivery details inline, payments follow an Admin-managed QR + manual-verification flow, and there are customer-membership, courier, and email-outbox tables.
+
+---
+
+## Enums
+
+| Enum | Values |
+|---|---|
+| `UserRole` | `customer`, `cashier`, `admin` |
+| `ProductStatus` | `draft`, `active`, `archived` |
+| `InventoryReason` | `web_order`, `pos_sale`, `restock`, `adjustment`, `initial_stock` |
+| `InventorySource` | `website`, `pos`, `admin` |
+| `OrderStatus` | `pending`, `confirmed`, `packed`, `shipped`, `delivered`, `cancelled` |
+| `WebPaymentMethod` | `qr`, `cod` |
+| `OrderPaymentStatus` | `unpaid`, `paid`, `failed` |
+| `PaymentStatus` | `awaiting_proof`, `pending_verification`, `success`, `failed` |
+| `PosPaymentMethod` | `cash`, `qr`, `split` |
+| `RefundStatus` | `pending`, `completed` (refunds are completed manually by staff) |
+| `PaymentQrConfigurationEventType` | `activated`, `deactivated` |
+| `PreferredCalendar` | `AD`, `BS` (Bikram Sambat, for birthdays) |
+| `CustomerProfileState` | `active`, `legacy_unlinked`, `reconciliation_required` |
+| `MembershipSignupStatus` | `pending_verification`, `linked`, `conflict` |
+| `MembershipAccrualSource` | `pos_sale`, `web_order` |
+| `EmailOutboxStatus` | `pending`, `queued`, `sending`, `sent`, `failed`, `expired` |
+| `EmailKind` | `auth_verification`, `auth_password_reset`, `pos_receipt`, `web_order_confirmation`, `web_payment_receipt` (no longer sent), `web_delivery_receipt` |
+| `ShipmentCarrier` | `nepal_can_move` |
+| `ShipmentBookingStatus` | `pending`, `booked`, `failed` |
 
 ---
 
 ## Auth Tables (Better Auth)
 
-### User
+### User (`users`)
 *(merges the original PRD's `users` + `staff` tables)*
 Every person who can log in — customer, cashier, or admin — differentiated by `role`.
 
 | Field | Type | Notes |
 |---|---|---|
-| id | PK | |
+| id | PK (cuid) | |
 | name | string | |
 | email | string, unique | login identifier for everyone |
-| phone | string, nullable | mainly relevant for customers |
-| role | enum | `customer` / `cashier` / `admin` |
-| isActive | boolean | account access state, defaults to `true` |
 | emailVerified | boolean | Better Auth field |
 | image | string, nullable | Better Auth profile-image field |
-| createdAt | datetime | |
-| updatedAt | datetime | |
+| phone | string, nullable | mainly relevant for customers |
+| pendingMembershipProfile | string, nullable | membership details captured at sign-up, applied after email verification |
+| role | enum `UserRole` | defaults to `customer`; never accepted from the client |
+| isActive | boolean | account access state, defaults to `true` |
+| createdAt / updatedAt | datetime | |
 
-### Account
-Holds the password hash — kept separate from `User` so multiple login methods per user are possible later (e.g. OAuth, if ever added).
+### Account (`accounts`)
+Holds the password hash, separate from `User` so other login methods could be added later. Unique on `(providerId, accountId)`.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| userId | FK → User.id | |
-| accountId | string | user ID for credential accounts; provider account ID for future OAuth |
+| userId | FK → User.id | cascade delete |
+| accountId | string | user ID for credential accounts |
 | providerId | string | `"credential"` for email/password |
-| password | string, nullable | hashed; present for credential accounts |
-| accessToken | string, nullable | reserved for future providers |
-| refreshToken | string, nullable | reserved for future providers |
-| accessTokenExpiresAt | datetime, nullable | reserved for future providers |
-| refreshTokenExpiresAt | datetime, nullable | reserved for future providers |
-| scope | string, nullable | reserved for future providers |
-| idToken | string, nullable | reserved for future providers |
-| createdAt | datetime | Better Auth field |
-| updatedAt | datetime | Better Auth field |
+| password | string, nullable | hashed |
+| accessToken, refreshToken, idToken, accessTokenExpiresAt, refreshTokenExpiresAt, scope | nullable | reserved for future providers |
+| createdAt / updatedAt | datetime | |
 
-### Session
-Created on login, tracks who's actively logged in.
+### Session (`sessions`)
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| userId | FK → User.id | |
-| token | string | |
+| userId | FK → User.id | cascade delete |
+| token | string, unique | |
 | expiresAt | datetime | |
-| ipAddress | string, nullable | |
-| userAgent | string, nullable | |
-| createdAt | datetime | Better Auth field |
-| updatedAt | datetime | Better Auth field |
+| ipAddress, userAgent | string, nullable | |
+| createdAt / updatedAt | datetime | |
 
-### Verification
-Generic temporary-token table — reused for both email verification and password reset.
+### Verification (`verifications`)
+Temporary tokens for email verification and password reset.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| identifier | string | typically the email |
-| value | string | the token |
+| identifier | string, indexed | typically the email |
+| value | text | the token |
 | expiresAt | datetime | |
-| createdAt | datetime | Better Auth field |
-| updatedAt | datetime | Better Auth field |
+| createdAt / updatedAt | datetime | |
 
 ---
 
-## Customer Tables
+## Customer and Membership Tables
 
 ### addresses
-Saved delivery addresses — **logged-in users only**. Guests never get a row here (see `orders` below for how guest addresses are handled instead).
+Saved delivery addresses — **logged-in users only**. Guests never get a row here; their delivery details are stored on the order.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| userId | FK → User.id | required |
+| userId | FK → User.id | required, cascade delete |
 | label | string | e.g. Home, Office |
 | fullAddress | text | |
 | city | string | |
+| ncmBranch | string, nullable | Nepal Can Move delivery area; must match a branch name |
 | phone | string | contact number for delivery |
 | isDefault | boolean | |
+
+### customer_profiles
+One profile per real customer, shared by the Website and POS. A POS walk-in can have a profile without a `User`; a Website account links to at most one profile. Phone and email are stored normalized and are each unique.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| userId | FK → User.id, nullable, unique | linked Website account, if any |
+| fullName | string | |
+| normalizedPhone | string, nullable, unique | |
+| normalizedEmail | string, nullable, unique | |
+| birthDate | date, nullable | |
+| preferredCalendar | enum `PreferredCalendar`, nullable | how the customer gave their birthday |
+| bsBirthMonth, bsBirthDay | int, nullable | BS birthday, used by the birthday lists |
+| state | enum `CustomerProfileState` | defaults to `active` |
+| createdAt / updatedAt | datetime | |
+
+### membership_signup_claims
+Membership details submitted by a Website user before their email is verified. On verification the claim is linked to a `customer_profiles` row, or marked `conflict` when the phone/email already belongs to another profile.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| userId | FK → User.id, unique | |
+| fullName, normalizedPhone, normalizedEmail | string | |
+| birthDate | date | |
+| preferredCalendar | enum | |
+| bsBirthMonth, bsBirthDay | int, nullable | |
+| status | enum `MembershipSignupStatus` | defaults to `pending_verification` |
+| conflictReason | string, nullable | |
+| createdAt / updatedAt | datetime | |
+
+### membership_tiers
+Admin-managed tiers. A customer's tier for a year is decided by eligible net spend reaching `threshold`.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| name | string, unique | |
+| threshold | decimal | yearly spend needed |
+| discountPercent | decimal(5,2) | applied per line on discount-eligible products |
+| benefits | text | |
+| birthdayGiftDescription | text | |
+| rank | int, unique | ordering of tiers |
+| isActive | boolean | |
+| createdAt / updatedAt | datetime | |
+
+### membership_tier_versions
+Immutable snapshot taken on every tier change, so a customer's year keeps the terms they qualified under. Unique on `(tierId, version)`. Same fields as `membership_tiers` plus `tierId` and `version`.
+
+### membership_tier_audits
+Who changed a tier and how: `tierId`, `actorId` (nullable FK → User), `action`, `before` / `after` JSON, `createdAt`.
+
+### customer_membership_years
+One row per customer per year. Unique on `(customerProfileId, year)`.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| customerProfileId | FK → customer_profiles.id | |
+| year | int | |
+| eligibleNetSpend | decimal | running total for the year |
+| activeTierId | string, nullable | |
+| activeTierVersionId | FK → membership_tier_versions.id, nullable | |
+| activatedAt | datetime, nullable | |
+| createdAt / updatedAt | datetime | |
+
+### membership_accruals
+One row per sale or order that added to a customer's yearly spend. `posSaleId` and `orderId` are each unique, so a sale can never accrue twice.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| customerProfileId | FK | |
+| membershipYearId | FK → customer_membership_years.id | |
+| source | enum `MembershipAccrualSource` | |
+| posSaleId | FK → pos_sales.id, nullable, unique | |
+| orderId | FK → orders.id, nullable, unique | |
+| netMerchandiseAmount | decimal | |
+| tierBeforeSnapshot, tierAfterSnapshot | JSON, nullable | |
+| createdAt | datetime | |
 
 ---
 
@@ -98,47 +198,70 @@ Nested product categories, self-referencing.
 |---|---|---|
 | id | PK | |
 | name | string | |
-| slug | string, unique | used in URLs |
-| parentId | FK → categories.id, nullable | for sub-categories |
+| slug | string, unique | generated from the name when not supplied |
+| parentId | FK → categories.id, nullable | set null when the parent is deleted |
+| imageUrl | string, nullable | storefront category photo (PNG), managed by Admin |
+| imageObjectKey | string, nullable, unique | R2 object key for that photo |
 
 ### products
-One row per product concept — no price/stock here (that lives on variants).
+One row per product concept — price and stock live on variants.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| categoryId | FK → categories.id | |
+| categoryId | FK → categories.id | restrict delete |
 | name | string | |
-| slug | string, unique | |
+| slug | string, unique | generated from the name when not supplied |
 | description | text | |
-| images | json/array | image URLs |
-| status | enum | `draft` / `active` / `archived` |
+| images | JSON | legacy list of image URLs; new photos live in `product_images` |
+| status | enum `ProductStatus` | |
+| membershipDiscountEligible | boolean | default `true`; when `false`, tier discounts never apply (Website and POS) |
 | createdAt | datetime | |
 
-### product_variants
-The actual sellable unit — one row per size/color combination.
+### product_images
+Product photos stored in Cloudflare R2. Unique on `(productId, sortOrder)`.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| productId | FK → products.id | |
-| sku | string, unique | looked up by POS search |
-| size | string | |
-| color | string | |
+| productId | FK → products.id | cascade delete |
+| objectKey | string, nullable, unique | R2 object key |
+| publicUrl | string | |
+| detectedMimeType | string, nullable | checked from file contents; new uploads must be PNG |
+| byteSize | int, nullable | |
+| sortOrder | int | |
+| color | string, nullable | variant colour the photo shows; null = suits every colour |
+| sourceName | string, nullable | original file name, so a re-run import skips it |
+| isLegacy | boolean | migrated from `products.images` |
+| createdAt | datetime | |
+
+### product_imports
+Audit trail of bulk imports run from Admin: `actorId` (nullable FK → User), `summary` JSON, `createdAt`, `completedAt` (set once photo uploads finish).
+
+### product_variants
+The sellable unit — one row per size/colour combination of a product.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| productId | FK → products.id | cascade delete |
+| sku | string, unique | generated from product, colour and size when not supplied |
+| size | string | stored in capitals (`M`, `XL`) |
+| color | string | stored in Title Case (`Grey`) |
 | price | decimal | |
 | stockQty | integer | single source of truth for stock |
 
 ### inventory_logs
-Insert-only audit trail of every stock change, from any source or direction.
+Insert-only audit trail of every stock change.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
 | variantId | FK → product_variants.id | |
 | changeQty | integer | positive (stock in) or negative (stock out) |
-| reason | enum | `web_order` / `pos_sale` / `restock` / `adjustment` / `initial_stock` |
-| source | enum | `website` / `pos` / `admin` |
-| referenceId | string | related orderId or saleId |
+| reason | enum `InventoryReason` | |
+| source | enum `InventorySource` | |
+| referenceId | string, indexed | related order, sale or admin action |
 | createdAt | datetime | |
 
 ---
@@ -146,25 +269,27 @@ Insert-only audit trail of every stock change, from any source or direction.
 ## Cart & Wishlist Tables (website)
 
 ### carts
-One active cart per logged-in user, or per guest session.
+Exactly one owner: a logged-in user **or** a guest session, never both or neither. `userId` and `sessionId` are each unique.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| userId | FK → User.id, nullable | null for guest carts |
-| sessionId | string, nullable | tracks guest carts via cookie |
+| userId | FK → User.id, nullable, unique | |
+| sessionId | string, nullable, unique | hash of the guest-session cookie |
 | createdAt | datetime | |
 
 ### cart_items
+Unique on `(cartId, variantId)`.
+
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| cartId | FK → carts.id | |
+| cartId | FK → carts.id | cascade delete |
 | variantId | FK → product_variants.id | |
 | qty | integer | |
 
 ### wishlist_items
-Logged-in only, saved-for-later — no `qty`, since it's not a purchase quantity.
+Logged-in only. Unique on `(userId, variantId)`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -178,83 +303,169 @@ Logged-in only, saved-for-later — no `qty`, since it's not a purchase quantity
 ## Order Tables (website)
 
 ### orders
-Website orders — guest or logged-in.
+Website orders — guest or logged-in. Delivery details, prices, discounts and fees are snapshotted at checkout.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| orderNumber | string, unique | shown to customer |
+| orderNumber | string, unique | shown to the customer |
 | userId | FK → User.id, nullable | null for guest orders |
-| status | enum | `pending` / `confirmed` / `packed` / `shipped` / `delivered` / `cancelled` |
+| customerProfileId | FK → customer_profiles.id, nullable | used for membership discount and accrual |
+| guestSessionId | string, nullable, indexed | guest-cookie hash; lets the same browser view the order and upload proof |
+| status | enum `OrderStatus` | |
 | subtotal | decimal | |
-| shippingFee | decimal | |
+| shippingFee | decimal | total delivery charged (`shippingDeliveryFee + shippingPickupFee`) |
+| shippingDeliveryFee | decimal | courier rate part |
+| shippingPickupFee | decimal | store collection charge part (`NCM_PICKUP_FEE`) |
+| shippingBranch | string, nullable | NCM delivery area chosen at checkout |
+| shippingDeliveryType | string | `Door2Door` (home delivery, default) or `Door2Branch` (customer collects from the courier branch) |
 | total | decimal | |
-| paymentMethod | enum | `qr` |
-| paymentStatus | enum | `unpaid` / `paid` / `failed` — quick-glance summary, kept in sync with the latest `payments` row |
-| shippingAddressId | FK → addresses.id, nullable | used when a logged-in user selects a saved address |
-| guestName | string, nullable | used for guest orders — entered fresh, not saved for reuse |
-| guestPhone | string, nullable | |
-| guestFullAddress | text, nullable | |
-| guestCity | string, nullable | |
-| trackingRef | string, nullable | manual courier tracking entry |
+| advancePaymentAmount | decimal | amount paid by QR up front (whole total for QR orders, the advance for COD) |
+| codCollectionAmount | decimal | amount the courier collects on delivery (COD) |
+| codMerchandiseAdvancePercent | decimal(5,2) | COD advance % snapshotted from the active QR configuration |
+| merchandiseDiscount | decimal | membership discount applied |
+| membershipDiscountPercent | decimal(5,2) | |
+| membershipTierSnapshot | JSON, nullable | tier terms used |
+| paymentMethod | enum `WebPaymentMethod` | `qr` or `cod` |
+| paymentStatus | enum `OrderPaymentStatus` | summary kept in sync with the latest `payments` row |
+| refundStatus, refundAmount, refundReason, refundRequestedAt, refundCompletedAt, refundReference | nullable | manual refund tracking |
+| shippingAddressId | FK → addresses.id, nullable | saved address chosen by a logged-in user |
+| guestName, guestEmail, guestPhone, guestFullAddress, guestCity | nullable | delivery snapshot (filled for both guest and logged-in checkout) |
+| trackingRef | string, nullable | courier tracking reference |
 | createdAt | datetime | |
 
 ### order_items
+Product display details and price are snapshotted. Unique on `(orderId, variantId)`.
+
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| orderId | FK → orders.id | |
+| orderId | FK → orders.id | cascade delete |
 | variantId | FK → product_variants.id | |
+| productName, productImageUrl, variantSku, variantSize, variantColor | snapshot | |
 | qty | integer | |
-| price | decimal | snapshotted at order time — stays accurate even if the variant's price later changes |
+| price | decimal | unit price at checkout |
+| membershipDiscountEligible | boolean | snapshot of the product flag |
+| discountAmount | decimal | membership discount on this line |
 
 ### payments
-One row per payment **attempt** on an order — an order can have more than one (e.g. a rejected screenshot followed by a retry).
+One row per payment **attempt** on an order — a rejected screenshot followed by a retry creates a second row.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
 | orderId | FK → orders.id | |
-| method | enum | `qr` |
-| screenshotUrl | string, nullable | uploaded proof of payment |
-| status | enum | `pending_verification` / `success` / `failed` |
+| method | enum `WebPaymentMethod` | |
+| screenshotUrl, screenshotObjectKey (unique), screenshotMimeType, screenshotSize | nullable | private payment proof in R2 (JPEG/PNG/WebP, ≤ 8 MB) |
+| qrConfigurationId | FK → payment_qr_configurations.id, nullable | QR shown for this attempt |
+| status | enum `PaymentStatus` | starts at `awaiting_proof` |
 | amount | decimal | |
-| verifiedBy | FK → User.id, nullable | which admin verified it |
-| verifiedAt | datetime, nullable | |
-| paidAt | datetime, nullable | |
+| verifiedBy | FK → User.id, nullable | Admin who verified |
+| verifiedAt, paidAt | datetime, nullable | |
+| createdAt / updatedAt | datetime | |
+
+### payment_qr_configurations
+Payment QR images uploaded in Admin > Payment settings. Exactly one is active at a time; Website checkout and the POS both show the active one.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| objectKey (unique), publicUrl, detectedMimeType, byteSize | | the QR image in R2 |
+| providerName, accountName, accountIdentifier, instructions | string, nullable | shown next to the QR |
+| codMerchandiseAdvancePercent | decimal(5,2) | share of merchandise a COD customer pays up front by QR |
+| isActive | boolean | |
+| uploadedById | FK → User.id | |
+| activatedById | FK → User.id, nullable | |
+| createdAt, activatedAt | datetime | |
+
+### payment_qr_configuration_events
+History of activations/deactivations: `configurationId`, `actorId`, `type` (`activated` / `deactivated`), `createdAt`.
+
+### shipments
+Nepal Can Move booking for an order (at most one per order).
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| orderId | FK → orders.id, unique | |
+| carrier | enum `ShipmentCarrier` | `nepal_can_move` |
+| carrierOrderId | string, nullable, unique | NCM's order id |
+| bookingStatus | enum `ShipmentBookingStatus` | |
+| pickupBranch, destinationBranch | string | |
+| deliveryType | string | defaults to the order's `shippingDeliveryType` |
+| packageDescription | text, nullable | |
+| weightGrams | int, nullable | |
+| carrierCharge | decimal, nullable | |
+| collectionAmount | decimal | COD amount NCM collects |
+| carrierStatus, carrierStatusAt | nullable | latest status from the webhook |
+| bookingError | text, nullable | |
+| createdAt / updatedAt | datetime | |
+
+### shipment_events
+Raw NCM webhook events, deduplicated on `(shipmentId, payloadHash)`: `event`, `status`, `occurredAt`, `receivedAt`, `payloadHash`, `rawPayload` JSON, `isTest`.
 
 ---
 
 ## POS Tables
 
 ### pos_sales
-In-store sales — created together with their items in one atomic transaction.
+In-store sales, created with their items in one transaction. Unique on `(staffId, clientSaleId)`.
 
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| saleNumber | string, unique | simple incrementing counter, e.g. `SALE-0001` |
-| staffId | FK → User.id | |
-| clientSaleId | string, nullable, unique per staff | client-generated idempotency key for offline sales |
-| cashierName | string | cashier name snapshotted at sale time for immutable receipts |
-| subtotal | decimal | computed server-side from real variant prices, never trusted from the frontend |
+| saleNumber | string, unique | e.g. `SALE-0001` |
+| staffId | FK → User.id | cashier or admin who made the sale |
+| customerProfileId | FK → customer_profiles.id, nullable | member at the counter |
+| clientSaleId | string, nullable | client-generated idempotency key for offline sales |
+| cashierName | string | snapshot for immutable receipts |
+| subtotal | decimal | computed server-side from real variant prices |
+| merchandiseDiscount | decimal | membership discount applied |
+| membershipDiscountPercent | decimal(5,2) | |
+| membershipTierSnapshot | JSON, nullable | |
+| membershipDiscountWaived | boolean | cashier withheld a discount the customer qualified for |
+| membershipDiscountWaivedPercent, membershipDiscountWaivedAmount | decimal | |
+| membershipDiscountWaivedReason | text, nullable | required when waived |
 | total | decimal | |
-| paymentMethod | enum | `cash` / `qr` |
-| needsReview | boolean | persisted flag for offline sales that produce negative stock |
+| paymentMethod | enum `PosPaymentMethod` | `cash`, `qr` or `split` |
+| cashAmount, qrAmount | decimal | always add up to `total` |
+| needsReview | boolean | offline sale that produced negative stock or an inconsistent split |
 | createdAt | datetime | |
 
 ### pos_sale_items
+Unique on `(saleId, variantId)`.
+
 | Field | Type | Notes |
 |---|---|---|
 | id | PK | |
-| saleId | FK → pos_sales.id | |
+| saleId | FK → pos_sales.id | cascade delete |
 | variantId | FK → product_variants.id | |
-| productName | string | product name snapshotted at sale time |
-| variantSku | string | SKU snapshotted at sale time |
-| variantSize | string | size snapshotted at sale time |
-| variantColor | string | color snapshotted at sale time |
+| productName, productImageUrl, variantSku, variantSize, variantColor | snapshot | |
 | qty | integer | |
-| price | decimal | snapshotted at sale time |
+| price | decimal | snapshot |
+| membershipDiscountEligible | boolean | snapshot |
+| discountAmount | decimal | |
+
+---
+
+## Email Table
+
+### email_outbox
+Durable queue for transactional email. Each email is written here first; Redis/BullMQ jobs carry only the outbox id (the worker recovers rows that never reached the queue) and the email worker (`npm run worker:email`) sends via Resend.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| kind | enum `EmailKind` | |
+| recipientEmail | string | |
+| deduplicationKey | string, unique | prevents duplicate sends |
+| payload | JSON, nullable | template data |
+| encryptedPayload | text, nullable | Better Auth action links, encrypted with `EMAIL_OUTBOX_ENCRYPTION_KEY` and removed after delivery |
+| status | enum `EmailOutboxStatus` | |
+| attempts | int | |
+| providerMessageId, lastErrorCode | string, nullable | |
+| availableAt, sentAt, expiresAt | datetime | |
+| createdAt / updatedAt | datetime | |
 
 ---
 
@@ -262,9 +473,15 @@ In-store sales — created together with their items in one atomic transaction.
 
 | Change | Reason |
 |---|---|
-| `users` + `staff` merged into one `User` table (+ Better Auth's `Account`, `Session`, `Verification`) | Shared, role-based auth via Better Auth — one login system for customer, cashier, and admin |
-| `addresses.userId` stays required; `orders` gains `guestName`, `guestPhone`, `guestFullAddress`, `guestCity`; `orders.shippingAddressId` becomes nullable | Guests have no `User` row to own a saved address — their address is one-time-use, stored inline |
-| `payments.method` simplified to `qr` | Static QR + manual verification replaces the original eSewa/Khalti gateway plan |
-| `payments.gatewayTxnId` dropped | No gateway involved with static QR |
-| `payments.screenshotUrl`, `verifiedBy`, `verifiedAt` added | Manual verification needs proof + accountability |
-| `pos_sales.staffId` now FK → `User.id` | Staff table merged away, points to the unified table |
+| `users` + `staff` merged into one `User` table (+ Better Auth's `Account`, `Session`, `Verification`) | One role-based login system for customer, cashier, and admin |
+| `orders` gains guest delivery fields; `orders.shippingAddressId` becomes nullable | Guests have no `User` row to own a saved address |
+| Payment gateway (eSewa/Khalti) dropped; `payments.gatewayTxnId` removed | Payment is by QR with a screenshot, verified manually by Admin |
+| `payments.screenshotUrl`, `verifiedBy`, `verifiedAt` added | Manual verification needs proof and accountability |
+| QR moved from environment variables to `payment_qr_configurations` | Admin can upload and switch the QR without a redeploy |
+| `cod` payment method with a QR advance | Courier collects the rest on delivery |
+| `shipments`, `shipment_events`, delivery-fee and delivery-type fields on `orders` | Live Nepal Can Move pricing, booking and tracking |
+| `customer_profiles` and membership tables; discount fields on orders and sales | Shared Website/POS membership with yearly tiers |
+| `product_images`, `product_imports`, category images | Photos by colour, bulk import |
+| `pos_sales.cashAmount`, `qrAmount`, `split` method | Part-cash, part-QR sales |
+| `email_outbox` | Reliable email delivery through a worker |
+| `pos_sales.staffId` FK → `User.id` | Staff table merged away |
