@@ -218,6 +218,13 @@ test('complete Admin API contract', async (context) => {
     });
     assert.equal(product.status, 201);
     productId = product.body.data.id;
+    // The same name in another category gets its own web address.
+    const sameName = await api('/api/v1/admin/products', {
+      method: 'POST', cookie: admin.cookie,
+      body: { categoryId: rootCategoryId, name: 'Classic Shirt', slug: 'classic-shirt', description: 'Same name, other category', status: 'draft' },
+    });
+    assert.equal(sameName.status, 201);
+    assert.equal(sameName.body.data.slug, 'classic-shirt-clothing');
     assert.equal((await api('/api/v1/admin/products?status=active&search=Classic', { cookie: admin.cookie })).body.pagination.total, 1);
     assert.equal((await api(`/api/v1/admin/products/${productId}`, { cookie: admin.cookie })).status, 200);
     assert.equal((await api(`/api/v1/admin/products/${productId}`, { method: 'PATCH', cookie: admin.cookie, body: { name: 'Updated Shirt' } })).status, 200);

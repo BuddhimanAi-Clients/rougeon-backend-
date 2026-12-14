@@ -12,7 +12,7 @@ async function loadCatalog(client: Prisma.TransactionClient | typeof prisma = pr
     client.category.findMany({ select: { id: true, name: true, slug: true } }),
     client.product.findMany({
       select: {
-        id: true, name: true, slug: true,
+        id: true, name: true, slug: true, categoryId: true,
         variants: { select: { id: true, sku: true, size: true, color: true } },
         media: { select: { color: true, sourceName: true } },
       },

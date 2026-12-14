@@ -23,7 +23,7 @@ test('rows group into one product with generated slug and SKUs', () => {
 test('existing categories, products and variants are reused, never duplicated', () => {
   const existing: ExistingCatalog = {
     categories: [{ id: 'c1', name: 'Hoodie', slug: 'hoodie' }],
-    products: [{ id: 'p1', name: 'Project Requiem Zipup', slug: 'project-requiem-zipup', variants: [{ id: 'v1', sku: 'OLD-SKU', size: 'M', color: 'Grey' }], media: [{ color: 'Grey', sourceName: '1.png' }] }],
+    products: [{ id: 'p1', name: 'Project Requiem Zipup', slug: 'project-requiem-zipup', categoryId: 'c1', variants: [{ id: 'v1', sku: 'OLD-SKU', size: 'M', color: 'Grey' }], media: [{ color: 'Grey', sourceName: '1.png' }] }],
     skus: ['OLD-SKU'],
     colours: ['Grey'],
   };
@@ -82,9 +82,45 @@ test('photo folders match products and colours, and report what is left over', (
   assert.equal(plan.errors.length, 0);
 });
 
-test('a new product needs a description and one category', () => {
-  const plan = planImport([row(2, { description: '' }), row(3, { description: '', size: 'L', category: 'Polo' })], [], empty);
-  assert.deepEqual(plan.errors.map((issue) => issue.field).sort(), ['Category', 'Description']);
+test('a new product needs a description', () => {
+  const plan = planImport([row(2, { description: '' }), row(3, { description: '', size: 'L' })], [], empty);
+  assert.deepEqual(plan.errors.map((issue) => issue.field), ['Description']);
+});
+
+test('the same name in two categories is two products with different slugs', () => {
+  const plan = planImport([row(2), row(3, { category: 'Longsleeve' })], [], empty);
+  assert.deepEqual(plan.errors, []);
+  assert.deepEqual(plan.products.map((product) => [product.name, product.categoryName, product.slug]), [
+    ['Project Requiem Zipup', 'Hoodie', 'project-requiem-zipup'],
+    ['Project Requiem Zipup', 'Longsleeve', 'project-requiem-zipup-longsleeve'],
+  ]);
+  assert.equal(new Set(plan.products.flatMap((product) => product.variants.map((variant) => variant.sku))).size, 2);
+});
+
+test('an existing name in another category becomes a new product, not more variants', () => {
+  const existing: ExistingCatalog = {
+    categories: [{ id: 'c1', name: 'Hoodie', slug: 'hoodie' }],
+    products: [{ id: 'p1', name: 'Project Requiem Zipup', slug: 'project-requiem-zipup', categoryId: 'c1', variants: [{ id: 'v1', sku: 'OLD-SKU', size: 'M', color: 'Grey' }], media: [] }],
+    skus: ['OLD-SKU'],
+    colours: ['Grey'],
+  };
+  const plan = planImport([row(2, { category: 'Longsleeve' })], [], existing);
+  assert.deepEqual(plan.errors, []);
+  assert.equal(plan.products[0]!.existingId, null);
+  assert.equal(plan.products[0]!.slug, 'project-requiem-zipup-longsleeve');
+  assert.equal(plan.products[0]!.variants[0]!.existingId, null);
+});
+
+test('photos of a shared name need the category in the folder name', () => {
+  const photo = (folder: string, file: string) => ({ path: `photos/${folder}/${file}`, product: folder, colour: null, file });
+  const plan = planImport(
+    [row(2), row(3, { category: 'Longsleeve' })],
+    [photo('Project Requiem Zipup', '1.png'), photo('Project Requiem Zipup (Longsleeve)', '2.png'), photo('project requiem zipup (hoodie)', '3.png')],
+    empty,
+  );
+  assert.deepEqual(plan.products.map((product) => product.photos.map((item) => item.file)), [['3.png'], ['2.png']]);
+  assert.equal(plan.summary.photos.notAttached, 1);
+  assert.ok(plan.warnings.some((issue) => /Project Requiem Zipup \(Hoodie\)/.test(issue.message)));
 });
 
 test('photos that are not PNG block the import; non-pictures are only skipped', () => {

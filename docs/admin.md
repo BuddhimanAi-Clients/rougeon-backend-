@@ -248,6 +248,7 @@ app.use("/api/v1/admin", adminRouter);
 ## Catalogue helpers and bulk import
 
 - **Slugs:** `POST /admin/categories` and `POST /admin/products` accept a missing `slug`; it is generated from the name (lowercase, hyphens) with a number added when taken.
+- **Same product name in different categories** is allowed. When a product's slug (sent or generated) is taken, `POST /admin/products` uses the slug plus the category slug (`classic-tee-kids`), then adds a number. The bulk import identifies a product by name **and** category, and gives it the same kind of slug; a photo folder for a shared name is named `Product name (Category)`.
 - **Variants:** `sku` may be omitted and is then built from product, colour and size (`PROJECT-REQUIEM-ZIPUP-GRY-M`). Sizes are stored in capitals and colours in Title Case; common spellings map to one value (`Medium` -> `M`, `Gray` -> `Grey`). A second variant with the same colour and size on a product is refused with `409 VARIANT_ALREADY_EXISTS`.
 - **Photos by colour:** `POST /admin/products/:id/images` accepts a `color` form field (must be a colour the product has) and `skipExisting=true` (skips files already imported for that colour, by file name). `PATCH /admin/products/:id/images/:imageId` with `{ "color": "Grey" | null }` relabels a photo. The public product response adds `media: [{ url, color }]`; `color: null` means a general photo.
 - **Rename a colour:** `PATCH /admin/products/:id/colors` with `{ "from": "Gery", "to": "Grey" }` moves that product's variants and photos together.

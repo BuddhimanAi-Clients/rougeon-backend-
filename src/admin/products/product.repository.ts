@@ -19,7 +19,7 @@ function productWhere(query: ListProductsQuery): Prisma.ProductWhereInput {
 }
 
 export function findCategory(id: string) {
-  return prisma.category.findUnique({ where: { id }, select: { id: true } });
+  return prisma.category.findUnique({ where: { id }, select: { id: true, slug: true } });
 }
 
 export function slugExists(slug: string) {
