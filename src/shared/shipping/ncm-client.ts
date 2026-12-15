@@ -62,6 +62,19 @@ export function localPhone(phone: string) {
   return digits.length > 10 && digits.startsWith('977') ? digits.slice(3) : digits;
 }
 
+/**
+ * NCM rejects a full order number as "Vendor Reference ID Too Long", so it gets
+ * the unique last part: WEB-20261215-86CC97D9F1 becomes 86CC97D9F1.
+ */
+export function vendorReference(orderNumber: string) {
+  return orderNumber.slice(orderNumber.lastIndexOf('-') + 1).slice(-10);
+}
+
+/** NCM's own form takes whole rupees; paisa are sent only when there are any. */
+export function rupees(amount: { toFixed(places: number): string }) {
+  return amount.toFixed(2).replace(/\.00$/, '');
+}
+
 export async function createNcmOrder(booking: NcmBooking): Promise<string> {
   const response = await request('/api/v1/order/create', { method: 'POST', body: JSON.stringify(booking), timeoutMs: BOOKING_TIMEOUT_MS });
   const payload = (await response.json().catch(() => null)) as { orderid?: string | number } | null;

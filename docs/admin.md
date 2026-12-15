@@ -311,7 +311,7 @@ GET   /api/v1/admin/membership-tiers/:id/history  versions and audit trail
 POST /api/v1/admin/orders/:id/shipment/ncm
 ```
 
-Body (all optional): `pickupBranch`, `destinationBranch`, `deliveryType` (`Door2Door`, `Branch2Door`, `Branch2Branch`, `Door2Branch`), `packageDescription`, `weightGrams`, `collectionAmount`. Defaults come from the order: the destination is the order's `shippingBranch` and the delivery type is the one the customer picked at checkout (`shippingDeliveryType`, home delivery or branch collection). For COD orders the collection amount is always the order's `codCollectionAmount`. Requires `NCM_API_TOKEN`. An order has one shipment row: a `failed` booking can be retried with the same call, and the reason is in `bookingError`.
+Body (all optional): `pickupBranch`, `destinationBranch`, `deliveryType` (`Door2Door`, `Branch2Door`, `Branch2Branch`, `Door2Branch`), `packageDescription`, `weightGrams`, `collectionAmount`. Defaults come from the order: the destination is the order's `shippingBranch` and the delivery type is the one the customer picked at checkout (`shippingDeliveryType`, home delivery or branch collection). For COD orders the collection amount is always the order's `codCollectionAmount`. Requires `NCM_API_TOKEN`. The order must be `packed`, or `shipped` without a booking (marked by hand). NCM's vendor reference is the last part of the order number (`86CC97D9F1`), because NCM rejects longer ones. An order has one shipment row: a `failed` booking can be retried with the same call, and the reason is in `bookingError`.
 
 ```
 POST /api/v1/admin/orders/:id/shipment/ncm/sync        read the parcel's status from NCM now
