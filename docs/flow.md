@@ -86,7 +86,7 @@ A guest never has a `userId` anywhere in their request context — only a `sessi
 8. Order now sits waiting: `orders.status: pending`, `orders.paymentStatus: unpaid`, `payments.status: pending_verification`.
 
 ### 2.6 Verification → confirmation
-9. Admin verifies manually (see Section 1.3). On confirmation, stock decrements, order status updates to `confirmed`, and the customer receives one branded email with the confirmation and itemised receipt. Admin then books the parcel with Nepal Can Move; courier status updates arrive by webhook.
+9. Admin verifies manually (see Section 1.3). On confirmation, stock decrements, order status updates to `confirmed`, and the customer receives one branded email with the confirmation and itemised receipt. Admin then books the parcel with Nepal Can Move; courier status updates arrive by webhook and a 30-minute check, and a returned parcel is restocked automatically.
 
 ### 2.7 Post-purchase
 - Logged-in customers can view order history and track status via `orders.status`.

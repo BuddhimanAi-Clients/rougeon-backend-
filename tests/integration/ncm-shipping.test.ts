@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import type { Server } from 'node:http';
+import { after, before, beforeEach, mock, test } from 'node:test';
+import { OrderPaymentStatus, OrderStatus, ProductStatus, WebPaymentMethod } from '@prisma/client';
+import { app } from '../../src/app.js';
+import { prisma } from '../../src/configs/database.config.js';
+import { refundCodOrder } from '../../src/admin/orders/orders-admin.service.js';
+import { bookNcmShipment, refreshNcmShipment, syncShipmentsInTransit } from '../../src/shared/shipping/shipping.service.js';
+
+const SECRET = process.env.NCM_WEBHOOK_SECRET!;
+const realFetch = globalThis.fetch;
+const DELIVERED = ['Pickup Order Created', 'Arrived at ITAHARI', 'Sent for Delivery', 'Delivered'];
+const RETURNED = ['Pickup Order Created', 'Sent for Delivery', 'Returned to Warehouse', 'Arrived at RETURN CHABAHIL', 'Sent to Vendor', 'Delivered'];
+let server: Server;
+let baseUrl: string;
+let sequence = 0;
+let createAnswer: () => Response | Promise<Response>;
+let history: string[] | null;
+let bookings: Array<Record<string, unknown>>;
+
+async function clean() {
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE "email_outbox", "payments", "order_items", "orders", "inventory_logs", "product_variants", "products", "categories" RESTART IDENTITY CASCADE');
+}
+
+before(async () => {
+  mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host !== 'ncm.test') return realFetch(input, init);
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Token test-token');
+    if (url.pathname === '/api/v1/order/create') {
+      bookings.push(JSON.parse(String(init?.body)));
+      return createAnswer();
+    }
+    if (!history) return Response.json({ detail: 'Server Error' }, { status: 500 });
+    const rows = history.map((status, index) => ({ status, added_time: new Date(Date.UTC(2026, 8, 10, index)).toISOString() }));
+    return Response.json(rows.reverse());
+  });
+  await new Promise<void>((resolve) => { server = app.listen(0, '127.0.0.1', () => { resolve(); }); });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Test server has no TCP address');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+});
+
+beforeEach(async () => {
+  await clean();
+  bookings = [];
+  history = ['Pickup Order Created'];
+  createAnswer = () => Response.json({ Message: 'Order Successfully Created', orderid: 7000 + sequence });
+});
+
+after(async () => {
+  await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+  mock.restoreAll();
+  await clean();
+  await prisma.$disconnect();
+});
+
+async function packedOrder() {
+  sequence += 1;
+  const category = await prisma.category.create({ data: { name: `NCM ${sequence}`, slug: `ncm-${sequence}` } });
+  const product = await prisma.product.create({
+    data: { categoryId: category.id, name: 'Tee', slug: `ncm-tee-${sequence}`, description: 'Tee', images: [], status: ProductStatus.active, variants: { create: [{ sku: `NCM-${sequence}`, size: 'M', color: 'Black', price: '1000.00', stockQty: 3 }] } },
+    include: { variants: true },
+  });
+  const variant = product.variants[0]!;
+  const order = await prisma.order.create({
+    data: {
+      orderNumber: `WEB-NCM-${sequence}`, status: OrderStatus.packed, paymentStatus: OrderPaymentStatus.paid, paymentMethod: WebPaymentMethod.cod,
+      subtotal: '2000.00', shippingFee: '185.00', total: '2185.00', advancePaymentAmount: '385.00', codCollectionAmount: '1800.00',
+      shippingBranch: 'ITAHARI', guestSessionId: `ncm-${sequence}`, guestName: 'Test Buyer', guestEmail: 'buyer@example.com', guestPhone: '+977 9847023226', guestFullAddress: 'Main Road\nItahari-3', guestCity: 'Sunsari',
+      items: { create: [{ variantId: variant.id, productName: 'Tee', variantSku: variant.sku, variantSize: 'M', variantColor: 'Black', qty: 2, price: '1000.00' }] },
+    },
+  });
+  return { id: order.id, variantId: variant.id };
+}
+
+const stateOf = async (id: string) => prisma.order.findUniqueOrThrow({ where: { id }, include: { shipment: { include: { events: true } } } });
+const stockOf = async (variantId: string) => (await prisma.productVariant.findUniqueOrThrow({ where: { id: variantId } })).stockQty;
+const webhook = (body: unknown, secret = SECRET) => realFetch(`${baseUrl}/api/v1/integrations/ncm/webhook/${secret}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+test('booking sends the order to NCM and marks it shipped once', async () => {
+  const { id } = await packedOrder();
+  await bookNcmShipment(id, { weightGrams: 500 });
+  assert.deepEqual(bookings[0], {
+    name: 'Test Buyer', phone: '9847023226', address: 'Main Road Itahari-3', fbranch: 'CHABAHIL', branch: 'ITAHARI',
+    package: `ROGUEON WEB-NCM-${sequence}`, vref_id: `WEB-NCM-${sequence}`, delivery_type: 'Door2Door', weight: 1, cod_charge: '1800.00',
+  });
+  const order = await stateOf(id);
+  assert.equal(order.status, 'shipped');
+  assert.equal(order.shipment?.carrierOrderId, String(7000 + sequence));
+  await assert.rejects(bookNcmShipment(id, {}), { code: 'SHIPMENT_ALREADY_BOOKED' });
+  assert.equal(bookings.length, 1);
+});
+
+test('two bookings at once create one parcel', async () => {
+  const { id } = await packedOrder();
+  const results = await Promise.allSettled([bookNcmShipment(id, {}), bookNcmShipment(id, {})]);
+  assert.equal(results.filter((result) => result.status === 'fulfilled').length, 1);
+  assert.equal(bookings.length, 1);
+});
+
+test('a rejected booking explains why and can be retried', async () => {
+  const { id } = await packedOrder();
+  createAnswer = () => Response.json({ Error: { branch: 'Invalid Branch' } }, { status: 400 });
+  await assert.rejects(bookNcmShipment(id, {}), { code: 'NCM_BOOKING_FAILED', message: /Invalid Branch/ });
+  assert.equal((await stateOf(id)).shipment?.bookingStatus, 'failed');
+  createAnswer = () => Response.json({ orderid: 8001 });
+  await bookNcmShipment(id, { destinationBranch: 'POKHARA' });
+  const order = await stateOf(id);
+  assert.equal(order.status, 'shipped');
+  assert.equal(order.shipment?.destinationBranch, 'POKHARA');
+  assert.equal(order.shipment?.bookingError, null);
+});
+
+test('an unanswered booking warns about a possible duplicate', async () => {
+  const { id } = await packedOrder();
+  createAnswer = () => Promise.reject(new Error('timeout'));
+  await assert.rejects(bookNcmShipment(id, {}), { message: /before retrying/ });
+  assert.equal((await stateOf(id)).status, 'packed');
+});
+
+test('a booking cut off by a restart can be retried, a running one cannot', async () => {
+  const { id } = await packedOrder();
+  await prisma.shipment.create({ data: { orderId: id, pickupBranch: 'CHABAHIL', destinationBranch: 'ITAHARI' } });
+  await assert.rejects(bookNcmShipment(id, {}), { code: 'SHIPMENT_BOOKING_IN_PROGRESS' });
+  await assert.rejects(refundCodOrder(id, { action: 'request' }), { code: 'SHIPMENT_BOOKING_IN_PROGRESS' });
+  await prisma.$executeRaw`UPDATE "shipments" SET "updatedAt" = now() - interval '1 day' WHERE "orderId" = ${id}`;
+  await bookNcmShipment(id, {});
+  assert.equal((await stateOf(id)).status, 'shipped');
+});
+
+test('a failed delivery attempt does not cancel or restock', async () => {
+  const { id, variantId } = await packedOrder();
+  await bookNcmShipment(id, {});
+  history = ['Sent for Delivery', 'Returned to Warehouse'];
+  await refreshNcmShipment(id);
+  assert.equal((await stateOf(id)).status, 'shipped');
+  assert.equal(await stockOf(variantId), 3);
+});
+
+test('a delivered parcel closes the order and emails the customer once', async () => {
+  const { id, variantId } = await packedOrder();
+  await bookNcmShipment(id, {});
+  history = DELIVERED;
+  await refreshNcmShipment(id);
+  await refreshNcmShipment(id);
+  const order = await stateOf(id);
+  assert.equal(order.status, 'delivered');
+  assert.equal(order.shipment?.events.length, DELIVERED.length);
+  assert.equal(await stockOf(variantId), 3);
+  assert.equal(await prisma.emailOutbox.count(), 1);
+});
+
+test('a return restocks once, sends no delivery email and allows the COD refund', async () => {
+  const { id, variantId } = await packedOrder();
+  await bookNcmShipment(id, {});
+  await assert.rejects(refundCodOrder(id, { action: 'request' }), { code: 'REFUND_NOT_ELIGIBLE' });
+  history = RETURNED;
+  await Promise.all([refreshNcmShipment(id), refreshNcmShipment(id)]);
+  const order = await stateOf(id);
+  assert.equal(order.status, 'cancelled');
+  assert.equal(order.shipment?.carrierStatus, 'Returned to store');
+  assert.equal(await stockOf(variantId), 5);
+  assert.equal(await prisma.emailOutbox.count(), 0);
+  await refundCodOrder(id, { action: 'request' });
+  assert.equal(await stockOf(variantId), 5);
+  assert.equal((await stateOf(id)).refundStatus, 'pending');
+});
+
+test('a parcel cancelled at NCM goes back to packed and can be booked again', async () => {
+  const { id } = await packedOrder();
+  await bookNcmShipment(id, {});
+  history = ['Pickup Order Created', 'Cancelled'];
+  await refreshNcmShipment(id);
+  const order = await stateOf(id);
+  assert.equal(order.status, 'packed');
+  assert.match(order.shipment?.bookingError ?? '', /cancelled/);
+  createAnswer = () => Response.json({ orderid: 8002 });
+  await bookNcmShipment(id, {});
+  assert.equal((await stateOf(id)).shipment?.carrierOrderId, '8002');
+});
+
+test('webhooks need the secret, ignore tests and trust NCM history over "Delivered"', async () => {
+  const { id } = await packedOrder();
+  await bookNcmShipment(id, {});
+  const carrierOrderId = 7000 + sequence;
+  assert.equal((await webhook({ order_id: '1', status: 'Delivered' }, 'wrong')).status, 401);
+  assert.equal((await webhook({})).status, 400);
+  assert.equal((await webhook({ event: 'order.status.changed', order_id: 'TEST-123456', status: 'In Transit', test: true })).status, 204);
+  assert.equal((await webhook({ order_id: 'made-by-hand', status: 'Delivered', event: 'delivery_completed' })).status, 204);
+
+  history = null;
+  const payload = { order_ids: [carrierOrderId], status: 'Delivered', event: 'delivery_completed', timestamp: '2026-09-29T18:25:00Z' };
+  assert.equal((await webhook(payload)).status, 204);
+  assert.equal((await webhook(payload)).status, 204);
+  assert.equal((await stateOf(id)).status, 'shipped');
+
+  // The periodic check settles what the webhook could not.
+  history = RETURNED;
+  await syncShipmentsInTransit();
+  assert.equal((await stateOf(id)).status, 'cancelled');
+});
+
+test('a webhook settles the order through NCM history', async () => {
+  const { id } = await packedOrder();
+  await bookNcmShipment(id, {});
+  history = DELIVERED;
+  assert.equal((await webhook({ order_id: String(7000 + sequence), status: 'Delivered', event: 'delivery_completed' })).status, 204);
+  for (let attempt = 0; attempt < 50 && (await stateOf(id)).status !== 'delivered'; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal((await stateOf(id)).status, 'delivered');
+});
