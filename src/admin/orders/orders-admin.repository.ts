@@ -129,7 +129,7 @@ export function findOrderForRefund(transaction: Prisma.TransactionClient, orderI
     where: { id: orderId },
     include: {
       items: { orderBy: [{ variantId: 'asc' }, { id: 'asc' }] },
-      shipment: { include: { events: true } },
+      shipment: true,
     },
   });
 }

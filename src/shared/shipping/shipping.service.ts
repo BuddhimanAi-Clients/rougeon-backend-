@@ -1,111 +1,264 @@
 import { createHash } from 'node:crypto';
 import { InventoryReason, InventorySource, OrderStatus, Prisma, ShipmentBookingStatus } from '@prisma/client';
-import { envVariables } from '../../configs/env.config.js';
+import { logger } from '../../configs/logger.config.js';
 import { AppError } from '../errors/app-error.js';
 import { createEmailOutbox } from '../email/email.service.js';
 import { webOrderDeliveredEmail } from '../email/email-templates.js';
 import { changeInventory } from '../inventory/inventory.service.js';
+import { carrierOutcome, createNcmOrder, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError } from './ncm-client.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
 
 type BookingInput = { pickupBranch?: string; destinationBranch?: string; deliveryType?: string | undefined; packageDescription?: string; weightGrams?: number; collectionAmount?: string };
-type WebhookInput = { order_id?: string; order_ids?: string[]; status?: string; event?: string; timestamp?: string; test?: boolean };
+type WebhookInput = { order_id?: unknown; order_ids?: unknown; status?: unknown; event?: unknown; timestamp?: unknown; test?: unknown };
 
-function safeMessage(error: unknown) { return error instanceof Error ? error.message.slice(0, 500) : 'Courier booking failed'; }
-function carrierState(event: string, status: string) {
-  const value = `${event} ${status}`.toLowerCase().replace(/[ -]+/g, '_');
-  return {
-    delivered: /delivery_completed|delivered|delivery_success/.test(value),
-    returnedToWarehouse: /returned_to_(warehouse|sender)|return_(completed|delivered|received)/.test(value),
-  };
+// Longer than NCM can take to answer. After this a "pending" booking was cut
+// off (for example by a restart) and may be retried.
+const BOOKING_STALE_MS = 2 * 60 * 1000;
+const SYNC_INTERVAL_MS = 30 * 60 * 1000;
+// NCM allows 20,000 status reads a day; 48 runs of 200 stay well below it.
+const SYNC_BATCH = 200;
+const RETURNED_STATUS = 'Returned to store';
+
+export function bookingInProgress(shipment: { bookingStatus: ShipmentBookingStatus; updatedAt: Date } | null | undefined) {
+  return shipment?.bookingStatus === ShipmentBookingStatus.pending && Date.now() - shipment.updatedAt.getTime() < BOOKING_STALE_MS;
 }
+
 function tierName(snapshot: Prisma.JsonValue | null) {
   return snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) && typeof snapshot.name === 'string' ? snapshot.name : null;
 }
 
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : 'unknown';
+}
+
 export async function bookNcmShipment(orderId: string, input: BookingInput) {
-  if (!envVariables.NCM_API_BASE_URL || !envVariables.NCM_API_TOKEN) throw new AppError(503, 'NCM_NOT_CONFIGURED', 'Nepal Can Move is not configured yet');
-  const pickupBranch = input.pickupBranch ?? defaultPickupBranch();
-  let destinationBranch = input.destinationBranch ?? '';
-  const pending = await repository.runTransaction(async (tx) => {
+  if (!ncmConfigured()) throw new AppError(503, 'NCM_NOT_CONFIGURED', 'Nepal Can Move is not configured yet');
+  const { order, recipient, shipment } = await repository.runTransaction(async (tx) => {
     if ((await repository.lockOrder(tx, orderId)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
-    const order = await repository.orderForBooking(tx, orderId);
-    if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
-    if (order.status !== OrderStatus.packed) throw new AppError(409, 'ORDER_NOT_PACKED', 'Pack the order before booking delivery');
-    if (order.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
-    if (order.shipment?.bookingStatus === ShipmentBookingStatus.pending) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is already in progress');
+    const current = await repository.orderForBooking(tx, orderId);
+    if (!current) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    if (current.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
+    if (current.status !== OrderStatus.packed) throw new AppError(409, 'ORDER_NOT_PACKED', 'Pack the order before booking delivery');
+    if (bookingInProgress(current.shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is already in progress');
     // Falls back to the delivery area the customer picked at checkout.
-    destinationBranch = input.destinationBranch ?? order.shippingBranch ?? '';
+    const destinationBranch = input.destinationBranch ?? current.shippingBranch;
     if (!destinationBranch) throw new AppError(422, 'DESTINATION_BRANCH_REQUIRED', 'Choose the Nepal Can Move destination branch for this order');
-    return repository.createPendingShipment(tx, { orderId, pickupBranch, destinationBranch, deliveryType: input.deliveryType ?? order.shippingDeliveryType, ...(input.packageDescription ? { packageDescription: input.packageDescription } : {}), ...(input.weightGrams ? { weightGrams: input.weightGrams } : {}), collectionAmount: order.paymentMethod === 'cod' ? order.codCollectionAmount : new Prisma.Decimal(input.collectionAmount ?? '0') });
+    const { guestName: name, guestPhone: phone, guestFullAddress: address } = current;
+    if (!name || !phone || !address) throw new AppError(422, 'DELIVERY_DETAILS_MISSING', 'This order has no customer name, phone or address to deliver to');
+    const pending = await repository.savePendingShipment(tx, orderId, {
+      pickupBranch: input.pickupBranch ?? defaultPickupBranch(),
+      destinationBranch,
+      deliveryType: input.deliveryType ?? current.shippingDeliveryType,
+      packageDescription: input.packageDescription ?? null,
+      weightGrams: input.weightGrams ?? null,
+      collectionAmount: current.paymentMethod === 'cod' ? current.codCollectionAmount : new Prisma.Decimal(input.collectionAmount ?? '0'),
+    });
+    return { order: current, recipient: { name, phone: localPhone(phone), address: address.replace(/\s+/g, ' ').trim() }, shipment: pending };
   });
+
+  let carrierOrderId: string;
   try {
-    const order = await repository.runTransaction((tx) => repository.orderForBooking(tx, orderId));
-    if (!order) throw new Error('Order disappeared during courier booking');
-    const collectionAmount = order.paymentMethod === 'cod' ? order.codCollectionAmount.toFixed(2) : input.collectionAmount ?? '0';
-    const response = await fetch(new URL('/api/v1/order/create', envVariables.NCM_API_BASE_URL), { method: 'POST', headers: { Authorization: `Token ${envVariables.NCM_API_TOKEN}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: order.guestName, phone: order.guestPhone, address: order.guestFullAddress, fbranch: pickupBranch, branch: destinationBranch, package: input.packageDescription ?? `ROGUEON ${order.orderNumber}`, vref_id: order.orderNumber, delivery_type: pending.deliveryType, weight: input.weightGrams ? Math.max(1, input.weightGrams / 1000) : 1, cod_charge: collectionAmount }) });
-    const payload = await response.json().catch(() => ({})) as { orderid?: string | number; message?: string };
-    if (!response.ok || !payload.orderid) throw new Error(payload.message ?? `NCM responded ${response.status}`);
-    return repository.runTransaction(async (tx) => {
-      const booked = await repository.completeBookingInTransaction(tx, pending.id, String(payload.orderid));
+    carrierOrderId = await createNcmOrder({
+      ...recipient,
+      fbranch: shipment.pickupBranch,
+      branch: shipment.destinationBranch,
+      package: shipment.packageDescription ?? `ROGUEON ${order.orderNumber}`,
+      vref_id: order.orderNumber,
+      delivery_type: shipment.deliveryType,
+      weight: shipment.weightGrams ? Math.max(1, shipment.weightGrams / 1000) : 1,
+      cod_charge: shipment.collectionAmount.toFixed(2),
+    });
+  } catch (error) {
+    // Without a clear "no" from NCM the parcel may exist on their side, and a
+    // blind retry would book a second pickup.
+    const message = error instanceof NcmRejectedError
+      ? `Nepal Can Move rejected this shipment: ${error.message}`
+      : `Nepal Can Move did not confirm this booking. Search the NCM portal for ${order.orderNumber} before retrying, so the parcel is not booked twice.`;
+    logger.warn('NCM booking failed', { orderId, error: errorText(error) });
+    await repository.failShipment(shipment.id, message);
+    throw new AppError(502, 'NCM_BOOKING_FAILED', message);
+  }
+
+  try {
+    return await repository.runTransaction(async (tx) => {
+      await repository.lockOrder(tx, orderId);
+      const booked = await repository.completeBooking(tx, shipment.id, carrierOrderId);
       await tx.order.updateMany({ where: { id: orderId, status: OrderStatus.packed }, data: { status: OrderStatus.shipped } });
       return booked;
     });
-  } catch (error) { await repository.failShipment(pending.id, safeMessage(error)); throw new AppError(502, 'NCM_BOOKING_FAILED', 'Nepal Can Move could not create this shipment. Review the details and retry.'); }
+  } catch (error) {
+    const message = `Nepal Can Move booked this parcel as ${carrierOrderId}, but it could not be saved here. Do not book it again before checking the NCM portal.`;
+    logger.error('NCM booking could not be saved', { orderId, carrierOrderId, error: errorText(error) });
+    await repository.failShipment(shipment.id, message).catch(() => undefined);
+    throw new AppError(500, 'NCM_BOOKING_NOT_SAVED', message);
+  }
 }
 
-export async function processNcmWebhook(input: WebhookInput) {
-  const ids = input.order_id ? [input.order_id] : Array.isArray(input.order_ids) ? input.order_ids : [];
-  const status = input.status?.trim() || input.event?.trim();
-  const event = input.event?.trim() || input.status?.trim();
-  if (!ids.length || !status || !event) throw new AppError(400, 'INVALID_NCM_WEBHOOK', 'Webhook payload is missing an order reference or carrier state');
-  const occurredAt = input.timestamp && !Number.isNaN(Date.parse(input.timestamp)) ? new Date(input.timestamp) : null;
-  for (const carrierOrderId of ids) {
-    const shipment = await repository.findByCarrierOrderId(String(carrierOrderId));
-    if (!shipment || input.test) continue;
-    const payloadHash = createHash('sha256').update(JSON.stringify({ carrierOrderId, status, event, timestamp: input.timestamp ?? null })).digest('hex');
-    try { await repository.addEvent({ shipmentId: shipment.id, event, status, occurredAt, payloadHash, rawPayload: input as Prisma.InputJsonValue, isTest: false }); } catch (error) { if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') continue; throw error; }
-    await repository.updateCarrierStatus(shipment.id, status, occurredAt);
-    const state = carrierState(event, status);
-    if (state.delivered) {
-      await repository.runTransaction(async (tx) => {
-        await tx.order.updateMany({ where: { id: shipment.orderId, status: OrderStatus.shipped }, data: { status: OrderStatus.delivered } });
-        const recipient = shipment.order.customerProfile?.normalizedEmail ?? shipment.order.user?.email ?? shipment.order.guestEmail;
-        if (recipient) {
-          const order = shipment.order;
-          const email = webOrderDeliveredEmail({
-            customerName: order.customerProfile?.fullName ?? order.user?.name ?? order.guestName ?? 'Customer',
-            order: {
-              orderNumber: order.orderNumber,
-              createdAt: order.createdAt,
-              paymentMethod: order.paymentMethod,
-              items: order.items.map((item) => ({ ...item, lineTotal: item.price.mul(item.qty) })),
-              subtotal: order.subtotal,
-              merchandiseDiscount: order.merchandiseDiscount,
-              membershipDiscountPercent: order.membershipDiscountPercent,
-              tierName: tierName(order.membershipTierSnapshot),
-              shippingDeliveryFee: order.shippingDeliveryFee,
-              shippingPickupFee: order.shippingPickupFee,
-              shippingFee: order.shippingFee,
-              total: order.total,
-              advancePaymentAmount: order.advancePaymentAmount,
-              codCollectionAmount: order.codCollectionAmount,
-            },
-          });
-          await createEmailOutbox({ kind: 'web_delivery_receipt', recipientEmail: recipient, deduplicationKey: `web-delivery-receipt:${shipment.orderId}`, payload: email }, tx);
-        }
+/**
+ * Brings an order in line with NCM's own record of the parcel. Safe to repeat:
+ * webhooks, the periodic check and the Admin button all end up here.
+ */
+export async function syncNcmShipment(orderId: string) {
+  const shipment = await repository.findByOrderId(orderId);
+  if (shipment?.bookingStatus !== ShipmentBookingStatus.booked || !shipment.carrierOrderId) {
+    throw new AppError(409, 'SHIPMENT_NOT_BOOKED', 'This order has no Nepal Can Move shipment to check');
+  }
+  const { carrierOrderId } = shipment;
+  const history = await fetchStatusHistory(carrierOrderId);
+  const latest = history.at(-1);
+  if (!latest) return;
+  const outcome = carrierOutcome(history);
+
+  await repository.runTransaction(async (tx) => {
+    await repository.lockOrder(tx, orderId);
+    const current = await repository.shipmentWithOrder(tx, orderId);
+    // Cancelled and booked again while NCM was answering.
+    if (current?.carrierOrderId !== carrierOrderId) return;
+
+    const receivedAt = Date.now();
+    await repository.replaceEvents(tx, current.id, history.map((entry, index) => ({
+      shipmentId: current.id,
+      event: entry.status.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
+      status: entry.status,
+      occurredAt: entry.at,
+      // Pages sort and key on this, so each entry gets its own moment.
+      receivedAt: new Date(receivedAt + index),
+      payloadHash: createHash('sha256').update(`${index}:${entry.status}:${entry.at?.toISOString() ?? ''}`).digest('hex'),
+      rawPayload: { orderid: carrierOrderId, status: entry.status, added_time: entry.at?.toISOString() ?? null },
+    })));
+    await repository.updateShipment(tx, current.id, {
+      carrierStatus: outcome === 'returned' ? RETURNED_STATUS : latest.status,
+      carrierStatusAt: latest.at ?? new Date(),
+    });
+
+    const { order } = current;
+    if (outcome === 'cancelled' && order.status === OrderStatus.shipped) {
+      // Never collected: the parcel is still at the store, ready to be booked
+      // again or refunded.
+      await repository.updateShipment(tx, current.id, {
+        bookingStatus: ShipmentBookingStatus.failed,
+        carrierOrderId: null,
+        bookingError: `Nepal Can Move order ${carrierOrderId} was cancelled.`,
       });
+      await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.packed } });
     }
-    if (state.returnedToWarehouse) {
-      await repository.runTransaction(async (tx) => {
-        if ((await repository.lockOrder(tx, shipment.orderId)).length === 0) return;
-        const current = await tx.order.findUnique({ where: { id: shipment.orderId }, include: { items: true } });
-        if (!current || current.status === OrderStatus.cancelled || current.status === OrderStatus.delivered) return;
-        for (const item of current.items) {
-          await changeInventory({ transaction: tx, variantId: item.variantId, changeQty: item.qty, reason: InventoryReason.restock, source: InventorySource.admin, referenceId: current.id });
-        }
-        await tx.order.update({ where: { id: current.id }, data: { status: OrderStatus.cancelled } });
-      });
+    if (outcome === 'returned' && order.status === OrderStatus.shipped) {
+      for (const item of [...order.items].sort((a, b) => a.variantId.localeCompare(b.variantId))) {
+        await changeInventory({ transaction: tx, variantId: item.variantId, changeQty: item.qty, reason: InventoryReason.restock, source: InventorySource.admin, referenceId: orderId });
+      }
+      await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.cancelled } });
+    }
+    if (outcome === 'delivered' && (order.status === OrderStatus.shipped || order.status === OrderStatus.delivered)) {
+      await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.delivered } });
+      const recipient = order.customerProfile?.normalizedEmail ?? order.user?.email ?? order.guestEmail;
+      if (recipient) {
+        const email = webOrderDeliveredEmail({
+          customerName: order.customerProfile?.fullName ?? order.user?.name ?? order.guestName ?? 'Customer',
+          order: {
+            orderNumber: order.orderNumber,
+            createdAt: order.createdAt,
+            paymentMethod: order.paymentMethod,
+            items: order.items.map((item) => ({ ...item, lineTotal: item.price.mul(item.qty) })),
+            subtotal: order.subtotal,
+            merchandiseDiscount: order.merchandiseDiscount,
+            membershipDiscountPercent: order.membershipDiscountPercent,
+            tierName: tierName(order.membershipTierSnapshot),
+            shippingDeliveryFee: order.shippingDeliveryFee,
+            shippingPickupFee: order.shippingPickupFee,
+            shippingFee: order.shippingFee,
+            total: order.total,
+            advancePaymentAmount: order.advancePaymentAmount,
+            codCollectionAmount: order.codCollectionAmount,
+          },
+        });
+        await createEmailOutbox({ kind: 'web_delivery_receipt', recipientEmail: recipient, deduplicationKey: `web-delivery-receipt:${orderId}`, payload: email }, tx);
+      }
+    }
+  });
+}
+
+export async function refreshNcmShipment(orderId: string) {
+  try {
+    await syncNcmShipment(orderId);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.warn('NCM status check failed', { orderId, error: errorText(error) });
+    throw new AppError(502, 'NCM_STATUS_UNAVAILABLE', 'Nepal Can Move did not return this parcel. Please try again in a moment.');
+  }
+  return repository.findByOrderId(orderId);
+}
+
+function text(value: unknown) {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/**
+ * Records an NCM webhook and returns the orders it concerns. It never settles
+ * an order by itself: "Delivered" is sent for returns too, so the caller
+ * follows up with syncNcmShipment. Parcels booked by hand in the NCM portal
+ * are unknown here and ignored.
+ */
+export async function recordNcmWebhook(body: unknown): Promise<string[]> {
+  const input: WebhookInput = body && typeof body === 'object' ? body : {};
+  const ids = [...new Set((Array.isArray(input.order_ids) ? input.order_ids as unknown[] : [input.order_id])
+    .filter((id): id is string | number => typeof id === 'string' || typeof id === 'number')
+    .map(String)
+    .filter(Boolean))];
+  const status = text(input.status) ?? text(input.event);
+  const event = text(input.event) ?? text(input.status);
+  if (!ids.length || !status || !event) throw new AppError(400, 'INVALID_NCM_WEBHOOK', 'Webhook payload is missing an order reference or carrier state');
+  if (input.test) return [];
+  const timestamp = text(input.timestamp);
+  const occurredAt = timestamp && !Number.isNaN(Date.parse(timestamp)) ? new Date(timestamp) : null;
+  const orderIds: string[] = [];
+  for (const carrierOrderId of ids) {
+    const shipment = await repository.findByCarrierOrderId(carrierOrderId);
+    if (!shipment) continue;
+    orderIds.push(shipment.orderId);
+    const payloadHash = createHash('sha256').update(JSON.stringify({ carrierOrderId, status, event, timestamp })).digest('hex');
+    try {
+      await repository.addEvent({ shipmentId: shipment.id, event, status, occurredAt, payloadHash, rawPayload: input as Prisma.InputJsonValue, isTest: false });
+    } catch (error) {
+      // NCM may deliver the same webhook twice.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002')) throw error;
     }
   }
+  return orderIds;
+}
+
+export async function syncOrders(orderIds: string[]) {
+  for (const orderId of orderIds) {
+    try {
+      await syncNcmShipment(orderId);
+    } catch (error) {
+      // The periodic check tries again.
+      logger.warn('NCM status check failed', { orderId, error: errorText(error) });
+    }
+  }
+}
+
+export async function syncShipmentsInTransit() {
+  if (!ncmConfigured()) return;
+  await syncOrders((await repository.findShipmentsInTransit(SYNC_BATCH)).map((shipment) => shipment.orderId));
+}
+
+/** NCM does not retry a webhook that fails, so parcels are also checked on a timer. */
+export function startShipmentSync() {
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await syncShipmentsInTransit();
+    } catch (error) {
+      logger.warn('NCM shipment check failed', { error: errorText(error) });
+    } finally {
+      running = false;
+    }
+  };
+  void run();
+  const timer = setInterval(() => { void run(); }, SYNC_INTERVAL_MS);
+  timer.unref();
+  return () => { clearInterval(timer); };
 }
