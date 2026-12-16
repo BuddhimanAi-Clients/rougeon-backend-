@@ -365,3 +365,5 @@ sign-in photo, video stills, link preview). Slots are listed in
 
 * `GET /api/v1/admin/site-theme` — `{ theme }`, `null` when none is on
 * `PUT /api/v1/admin/site-theme` — `{ "theme": "winter" | "christmas" | "dashain" | "tihar" | "holi" | "new-year" | null }`
+The same routes replace the storefront videos: slots `home-hero-video`,
+`home-film-preview-video` and `home-film-video` accept MP4 or WebM up to 50 MB.

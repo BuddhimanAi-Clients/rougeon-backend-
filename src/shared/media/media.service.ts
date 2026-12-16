@@ -76,7 +76,29 @@ export async function inspectImage(file: Express.Multer.File, maxBytes: number, 
   return { buffer: file.buffer, mimeType: detected.mime as InspectedImage['mimeType'], extension: extension as InspectedImage['extension'], byteSize: file.size };
 }
 
-export function createObjectKey(prefix: string, extension: InspectedImage['extension']) {
+export type InspectedVideo = {
+  buffer: Buffer;
+  mimeType: 'video/mp4' | 'video/webm';
+  extension: 'mp4' | 'webm';
+  byteSize: number;
+};
+
+/** Checks a video upload by its real contents. Only formats browsers play everywhere we care about. */
+export async function inspectVideo(file: Express.Multer.File, maxBytes: number): Promise<InspectedVideo> {
+  if (!file.buffer || file.buffer.length === 0) {
+    throw new AppError(400, 'VIDEO_REQUIRED', 'A video file is required');
+  }
+  if (file.size > maxBytes) {
+    throw new AppError(400, 'VIDEO_TOO_LARGE', `Video must not exceed ${Math.floor(maxBytes / 1024 / 1024)} MB`);
+  }
+  const detected = await fileTypeFromBuffer(file.buffer);
+  if (!detected || (detected.mime !== 'video/mp4' && detected.mime !== 'video/webm')) {
+    throw new AppError(400, 'UNSUPPORTED_VIDEO_TYPE', 'Only MP4 and WebM videos are allowed');
+  }
+  return { buffer: file.buffer, mimeType: detected.mime, extension: detected.mime === 'video/mp4' ? 'mp4' : 'webm', byteSize: file.size };
+}
+
+export function createObjectKey(prefix: string, extension: InspectedImage['extension'] | InspectedVideo['extension']) {
   return `${prefix}/${new Date().toISOString().slice(0, 10)}/${randomUUID()}.${extension}`;
 }
 
@@ -85,7 +107,7 @@ export function publicMediaUrl(objectKey: string) {
   return `${publicBaseUrl.replace(/\/$/, '')}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-export async function uploadImage(objectKey: string, image: InspectedImage) {
+export async function uploadImage(objectKey: string, image: InspectedImage | InspectedVideo) {
   const config = requireR2();
   try {
     await r2Client().send(new PutObjectCommand({
@@ -96,7 +118,7 @@ export async function uploadImage(objectKey: string, image: InspectedImage) {
       CacheControl: 'public, max-age=31536000, immutable',
     }));
   } catch {
-    throw new AppError(502, 'MEDIA_UPLOAD_FAILED', 'The image could not be uploaded. Please try again.');
+    throw new AppError(502, 'MEDIA_UPLOAD_FAILED', 'The file could not be uploaded. Please try again.');
   }
 }
 
