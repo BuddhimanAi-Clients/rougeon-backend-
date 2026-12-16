@@ -221,7 +221,7 @@ async function createSaleWithInventoryPolicy(
         left.localeCompare(right),
       );
       const lockedVariants = await lockSaleVariants(transaction, lockOrderedVariantIds);
-      const variants = await getVariantsForSale(transaction, variantIds);
+      const variants = await getVariantsForSale(transaction, variantIds, Boolean(offlineInput));
 
       if (variants.length !== variantIds.length) {
         throw new AppError(

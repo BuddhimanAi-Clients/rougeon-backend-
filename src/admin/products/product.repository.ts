@@ -35,7 +35,7 @@ export async function listProducts(query: ListProductsQuery) {
   return prisma.$transaction([
     prisma.product.findMany({
       where,
-    include: { category: true, media: { orderBy: { sortOrder: 'asc' } }, _count: { select: { variants: true } } },
+    include: { category: true, media: { orderBy: { sortOrder: 'asc' } }, _count: { select: { variants: { where: { archivedAt: null } } } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       ...paginationArgs(query),
     }),

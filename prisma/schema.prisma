@@ -349,6 +349,8 @@ model ProductVariant {
   color         String
   price         Decimal        @db.Decimal(12, 2)
   stockQty      Int
+  // Set when Admin removes the variant: hidden from selling, history kept.
+  archivedAt    DateTime?
   product       Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
   inventoryLogs InventoryLog[]
   cartItems     CartItem[]

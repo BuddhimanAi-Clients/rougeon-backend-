@@ -47,7 +47,7 @@ export async function aggregateProductSales(start: Date, end: Date) {
 
 export function findLowStock(threshold: number) {
   return prisma.productVariant.findMany({
-    where: { stockQty: { lte: threshold }, product: { status: ProductStatus.active } },
+    where: { stockQty: { lte: threshold }, archivedAt: null, product: { status: ProductStatus.active } },
     include: {
       product: {
         select: { id: true, name: true, slug: true, category: { select: { id: true, name: true } } },

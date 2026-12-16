@@ -75,8 +75,11 @@ Products filtered by category use a query param (`?categoryId=`), not a nested `
 ```
 POST   /api/v1/admin/products/:id/variants     create variant (+ initial stock, via incrementStock) — nested under product for creation
 PATCH  /api/v1/admin/variants/:variantId         edit (price, size, color, etc.) — flat for edit/delete
-DELETE /api/v1/admin/variants/:variantId          delete
+DELETE /api/v1/admin/variants/:variantId          remove: hides it if it has stock or history, deletes it if it has neither
+POST   /api/v1/admin/variants/:variantId/restore   bring a removed variant back
 ```
+
+A removed variant has `archivedAt` set. It is left out of the Website and POS catalogue, carts, wishlists, checkout, live POS sales and low-stock alerts. Its stock, orders, sales and inventory log are untouched, and an offline POS sale rung up before it was removed still syncs. `DELETE` answers `data.result` = `archived` or `deleted`. Adding the same colour and size again answers `409 VARIANT_REMOVED`; restore it instead.
 
 ### Stock actions
 ```

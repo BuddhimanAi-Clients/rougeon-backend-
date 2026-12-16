@@ -7,7 +7,7 @@ export function findProduct(id: string) {
 }
 
 export function listSiblings(productId: string) {
-  return prisma.productVariant.findMany({ where: { productId }, select: { id: true, size: true, color: true } });
+  return prisma.productVariant.findMany({ where: { productId }, select: { id: true, size: true, color: true, archivedAt: true } });
 }
 
 export function skuExists(sku: string) {
@@ -78,4 +78,16 @@ export async function variantUsage(id: string) {
 
 export function deleteVariant(id: string) {
   return prisma.productVariant.delete({ where: { id } });
+}
+
+/** Hides the variant from selling and takes it out of open carts, atomically. */
+export function archiveVariant(id: string) {
+  return prisma.$transaction([
+    prisma.productVariant.updateMany({ where: { id, archivedAt: null }, data: { archivedAt: new Date() } }),
+    prisma.cartItem.deleteMany({ where: { variantId: id } }),
+  ]);
+}
+
+export function restoreVariant(id: string) {
+  return prisma.productVariant.update({ where: { id }, data: { archivedAt: null }, include: { product: true } });
 }
