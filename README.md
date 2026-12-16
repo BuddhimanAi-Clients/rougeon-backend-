@@ -156,6 +156,7 @@ All Admin routes are mounted under `/api/v1/admin` and require an authenticated
 - `/dashboards` — Website/POS sales totals and low-stock reporting
 - `/customers` — customer directory, membership details and birthdays
 - `/membership-tiers` — membership tiers with version history
+- `/sale-campaigns` — sales and offers: percentage, products, schedule, pause and end
 - `/imports` — bulk product import (Excel rows + photos by colour)
 - `/orders/:id/shipment/ncm` — book the parcel with Nepal Can Move
 
@@ -177,6 +178,7 @@ Public routes:
 - `GET /api/v1/categories`
 - `GET /api/v1/products`
 - `GET /api/v1/products/:slug`
+- `GET /api/v1/sales/current` — sales running now
 - `GET /api/v1/shipping/branches` and `GET /api/v1/shipping/quote?branch=`
 
 Guest/customer routes:

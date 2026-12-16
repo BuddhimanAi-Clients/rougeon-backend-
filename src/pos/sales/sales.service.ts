@@ -22,7 +22,9 @@ import {
 } from './sales.repository.js';
 import type { ListSalesQuery } from './sales.schemas.js';
 import { accrueMembership, membershipSnapshot, quoteMembership } from '../../shared/membership/membership.service.js';
-import { computeMembershipDiscount } from '../../shared/membership/discount.js';
+import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/membership/discount.js';
+import { priceVariant } from '../../shared/promotions/sale-pricing.js';
+import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { posReceiptEmail } from '../../shared/email/email-templates.js';
 import { logger } from '../../configs/logger.config.js';
@@ -38,6 +40,7 @@ export type CreateSaleInput = {
   customerProfileId?: string;
   applyMembershipDiscount?: boolean;
   discountWaiverReason?: string | undefined;
+  expectedSubtotal?: string | undefined;
 };
 
 export type CreateOfflineSaleInput = CreateSaleInput & {
@@ -110,6 +113,7 @@ function serializeSale(sale: StoredSale) {
     items: sale.items.map((item) => ({
       ...item,
       price: item.price.toFixed(2),
+      originalPrice: item.originalPrice?.toFixed(2) ?? null,
       discountAmount: item.discountAmount.toFixed(2),
     })),
   };
@@ -249,6 +253,9 @@ async function createSaleWithInventoryPolicy(
       }
       const membership = customer ? await quoteMembership(transaction, customer.id, offlineInput?.occurredAt ?? new Date()) : null;
 
+      // An offline ticket gets the prices that applied when it was rung up.
+      const sales = await getActiveSales('pos', { at: offlineInput?.occurredAt, client: transaction });
+      const discountLines: DiscountLineInput[] = [];
       const saleLines = input.items.map((item) => {
         const variant = variantById.get(item.variantId);
 
@@ -260,6 +267,10 @@ async function createSaleWithInventoryPolicy(
           );
         }
 
+        const { price, originalPrice, sale } = priceVariant(sales, variant);
+        const eligible = variant.product.membershipDiscountEligible;
+        discountLines.push({ price, qty: item.qty, eligible, originalPrice: sale?.stackWithMembership ? null : originalPrice });
+
         return {
           variantId: item.variantId,
           productName: variant.product.name,
@@ -268,15 +279,16 @@ async function createSaleWithInventoryPolicy(
           variantSize: variant.size,
           variantColor: variant.color,
           qty: item.qty,
-          price: variant.price,
-          membershipDiscountEligible: variant.product.membershipDiscountEligible,
+          price,
+          originalPrice,
+          saleName: sale?.name ?? null,
+          membershipDiscountEligible: eligible,
         };
       });
 
       // The discount the customer is entitled to on this ticket: the tier
       // percentage applied only to products an administrator left eligible.
       const zero = new Prisma.Decimal(0);
-      const discountLines = saleLines.map((line) => ({ price: line.price, qty: line.qty, eligible: line.membershipDiscountEligible }));
       const entitledPercent = membership?.discountPercent ?? zero;
       const entitled = computeMembershipDiscount(discountLines, entitledPercent);
       // A cashier can withhold that discount, never add one. It only counts as
@@ -286,6 +298,9 @@ async function createSaleWithInventoryPolicy(
       const appliedPercent = discountWaived || applied.discount.isZero() ? zero : entitledPercent;
       const saleItems = saleLines.map((line, index) => ({ ...line, discountAmount: applied.lineDiscounts[index] ?? zero }));
       const subtotal = applied.subtotal;
+      if (!offlineInput && input.expectedSubtotal !== undefined && !subtotal.equals(input.expectedSubtotal)) {
+        throw new AppError(409, 'PRICES_CHANGED', 'A sale has just started or ended. Check the new total with the customer before completing.');
+      }
       const merchandiseDiscount = applied.discount;
       const total = subtotal.minus(merchandiseDiscount);
 

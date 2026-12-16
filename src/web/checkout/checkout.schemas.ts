@@ -5,11 +5,16 @@ import { DELIVERY_TYPES } from '../../shared/shipping/delivery-types.js';
 // not send it keep getting home delivery.
 const deliveryType = z.enum(DELIVERY_TYPES).default('Door2Door');
 
+// The subtotal the customer was looking at. Checkout stops instead of charging
+// a different price when a sale started or ended in the meantime.
+const expectedSubtotal = z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/).optional();
+
 const authenticatedCheckoutSchema = z
   .object({
     shippingAddressId: z.string().trim().min(1).max(128),
     paymentMethod: z.enum(['qr', 'cod']).default('qr'),
     deliveryType,
+    expectedSubtotal,
   })
   .strict();
 
@@ -28,6 +33,7 @@ const guestCheckoutSchema = z
       .strict(),
     paymentMethod: z.enum(['qr', 'cod']).default('qr'),
     deliveryType,
+    expectedSubtotal,
   })
   .strict();
 

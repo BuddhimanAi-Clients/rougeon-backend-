@@ -1,5 +1,7 @@
 import { ProductStatus, Prisma } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
+import { priceVariant, saleSummary, type ActiveSale } from '../../shared/promotions/sale-pricing.js';
+import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import type {
   AddCartItemBody,
   CartOwner,
@@ -17,10 +19,13 @@ function productImages(images: Prisma.JsonValue) {
     : [];
 }
 
-function cartResponse(cart: CartRecord | null) {
+function cartResponse(cart: CartRecord | null, sales: readonly ActiveSale[]) {
+  let savings = new Prisma.Decimal(0);
   const items =
     cart?.items.map((item) => {
-      const lineTotal = item.variant.price.mul(item.qty);
+      const { price, originalPrice, sale } = priceVariant(sales, item.variant);
+      const lineTotal = price.mul(item.qty);
+      if (originalPrice) savings = savings.plus(originalPrice.minus(price).mul(item.qty));
       return {
         id: item.id,
         qty: item.qty,
@@ -30,7 +35,8 @@ function cartResponse(cart: CartRecord | null) {
           sku: item.variant.sku,
           size: item.variant.size,
           color: item.variant.color,
-          price: item.variant.price.toFixed(2),
+          price: price.toFixed(2),
+          originalPrice: originalPrice?.toFixed(2) ?? null,
           stockQty: item.variant.stockQty,
           available:
             item.variant.product.status === ProductStatus.active &&
@@ -43,6 +49,7 @@ function cartResponse(cart: CartRecord | null) {
           images: productImages(item.variant.product.images),
           membershipDiscountEligible: item.variant.product.membershipDiscountEligible,
           category: item.variant.product.category,
+          sale: saleSummary(sale),
         },
       };
     }) ?? [];
@@ -56,6 +63,8 @@ function cartResponse(cart: CartRecord | null) {
     items,
     itemCount: items.reduce((count, item) => count + item.qty, 0),
     subtotal: subtotal.toFixed(2),
+    // What the live sales take off; already included in the subtotal.
+    savings: savings.toFixed(2),
   };
 }
 
@@ -79,7 +88,8 @@ async function requireSellableVariant(
 }
 
 export async function getCart(owner: CartOwner) {
-  return cartResponse(await cartRepository.findCart(owner));
+  const [cart, sales] = await Promise.all([cartRepository.findCart(owner), getActiveSales('web')]);
+  return cartResponse(cart, sales);
 }
 
 export async function addItem(owner: CartOwner, input: AddCartItemBody) {

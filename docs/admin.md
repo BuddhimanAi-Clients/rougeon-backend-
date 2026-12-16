@@ -21,6 +21,7 @@ Flat, all siblings, same depth — consistent with how `web/` and `pos/` are str
 | `payment-settings/` | payment QR images; exactly one active at a time |
 | `customers/` | customer directory, membership details, birthdays |
 | `membership-tiers/` | tier CRUD with version history |
+| `promotions/` | sales and offers (called Offers in the admin panel) |
 | `imports/` | bulk product import from an Excel file and photo folders |
 
 Courier booking (`POST /api/v1/admin/orders/:id/shipment/ncm`) is admin-only but lives in `src/shared/shipping/`, because checkout also uses that module.
@@ -304,6 +305,24 @@ POST  /api/v1/admin/membership-tiers              create a tier
 PATCH /api/v1/admin/membership-tiers/:id          edit; every change writes a new version and an audit row
 GET   /api/v1/admin/membership-tiers/:id/history  versions and audit trail
 ```
+
+### Sale campaigns (Offers)
+
+```
+GET    /api/v1/admin/sale-campaigns              all campaigns with status live|scheduled|paused|ended
+POST   /api/v1/admin/sale-campaigns              create
+PATCH  /api/v1/admin/sale-campaigns/:id          replace (send the full body)
+POST   /api/v1/admin/sale-campaigns/:id/pause    prices go back to normal until resumed
+POST   /api/v1/admin/sale-campaigns/:id/resume
+POST   /api/v1/admin/sale-campaigns/:id/end      end now
+DELETE /api/v1/admin/sale-campaigns/:id
+```
+
+Body: `name`, `headline` (or null), `percent` (1-90), `scope` (`all`, `categories`, `products`),
+`productIds`, `categoryIds`, `startsAt`, `endsAt` (or null), `theme`, `showCountdown`, `appliesInStore`,
+`stackWithMembership`. With scope `products`, `productIds` are the products on sale; with the other scopes
+they are the products left out. Orders and receipts keep their own copy of the price and sale name, so
+changing or deleting a campaign never changes past sales.
 
 ### Courier booking (Nepal Can Move)
 

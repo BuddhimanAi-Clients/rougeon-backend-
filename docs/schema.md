@@ -31,6 +31,8 @@ This supersedes the original PRD schema in the ways noted in the last section. T
 | `EmailKind` | `auth_verification`, `auth_password_reset`, `pos_receipt`, `web_order_confirmation`, `web_payment_receipt` (no longer sent), `web_delivery_receipt` |
 | `ShipmentCarrier` | `nepal_can_move` |
 | `ShipmentBookingStatus` | `pending`, `booked`, `failed` |
+| `SaleScope` | `all`, `categories`, `products` |
+| `SaleTheme` | `classic`, `midnight`, `festive`, `dashain` (website colours only) |
 
 ---
 
@@ -266,6 +268,34 @@ Insert-only audit trail of every stock change.
 
 ---
 
+### sale_campaigns
+One row per sale (Black Friday, Christmas, ...). `product_variants.price` is never edited by a sale: the
+sale price is worked out on every read from the campaigns that are live at that moment, so prices go back
+by themselves when a sale ends or is paused.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| name | string | shown to customers |
+| headline | string, nullable | short message on the website banner |
+| percent | integer | 1 to 90 |
+| scope | `SaleScope` | what is on sale |
+| startsAt | datetime | |
+| endsAt | datetime, nullable | null = until ended by an admin |
+| isPaused | boolean | |
+| appliesInStore | boolean | default `true`; `false` = website only |
+| stackWithMembership | boolean | default `false`; `true` adds the member discount on top of the sale price |
+| showCountdown | boolean | default `true` |
+| theme | `SaleTheme` | |
+| categories | many-to-many | for scope `categories`; subcategories are included |
+| products | many-to-many | scope `products`: the products on sale; other scopes: the products left out |
+| createdAt, updatedAt | datetime | |
+
+Rules: sale prices are whole rupees, rounded down; when several sales cover a product the biggest
+percentage wins and they never add up.
+
+---
+
 ## Cart & Wishlist Tables (website)
 
 ### carts
@@ -344,7 +374,9 @@ Product display details and price are snapshotted. Unique on `(orderId, variantI
 | variantId | FK → product_variants.id | |
 | productName, productImageUrl, variantSku, variantSize, variantColor | snapshot | |
 | qty | integer | |
-| price | decimal | unit price at checkout |
+| price | decimal | unit price at checkout (the sale price when on sale) |
+| originalPrice | decimal, nullable | normal unit price, set only when the item was on sale |
+| saleName | string, nullable | name of the sale at the time |
 | membershipDiscountEligible | boolean | snapshot of the product flag |
 | discountAmount | decimal | membership discount on this line |
 
@@ -442,7 +474,9 @@ Unique on `(saleId, variantId)`.
 | variantId | FK → product_variants.id | |
 | productName, productImageUrl, variantSku, variantSize, variantColor | snapshot | |
 | qty | integer | |
-| price | decimal | snapshot |
+| price | decimal | snapshot (the sale price when on sale) |
+| originalPrice | decimal, nullable | normal unit price, set only when the item was on sale |
+| saleName | string, nullable | name of the sale at the time |
 | membershipDiscountEligible | boolean | snapshot |
 | discountAmount | decimal | |
 

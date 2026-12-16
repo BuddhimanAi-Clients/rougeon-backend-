@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { paginationQueryFields } from '../http/pagination.js';
 
+// The POS asks for "pos" prices: a website-only sale does not reach the counter.
+const channelQuerySchema = z.enum(['web', 'pos']).default('web');
+
 const priceQuerySchema = z
   .union([z.string(), z.number().finite()])
   .transform((value) => String(value))
@@ -25,6 +28,9 @@ export const publicProductListQuerySchema = z
     sort: z.enum(['newest', 'price_asc', 'price_desc']).default('newest'),
     minPrice: priceQuerySchema.optional(),
     maxPrice: priceQuerySchema.optional(),
+    // Only products in a live sale.
+    onSale: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+    channel: channelQuerySchema,
   })
   .superRefine((value, context) => {
     if (value.categoryId && value.categorySlug) {
@@ -49,9 +55,12 @@ export const publicProductSlugParamsSchema = z.object({
   slug: z.string().trim().min(1).max(200),
 });
 
+export const publicProductQuerySchema = z.object({ channel: channelQuerySchema });
+
 export type PublicProductListQuery = z.infer<
   typeof publicProductListQuerySchema
 >;
+export type PublicProductQuery = z.infer<typeof publicProductQuerySchema>;
 export type PublicProductSlugParams = z.infer<
   typeof publicProductSlugParamsSchema
 >;

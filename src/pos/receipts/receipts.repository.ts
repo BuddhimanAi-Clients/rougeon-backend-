@@ -32,6 +32,8 @@ export function getReceiptBySaleIdAndStaffId(
           variantColor: true,
           qty: true,
           price: true,
+          originalPrice: true,
+          saleName: true,
           membershipDiscountEligible: true,
           discountAmount: true,
         },

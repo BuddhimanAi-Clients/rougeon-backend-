@@ -21,6 +21,8 @@ export type BillItem = {
   qty: number;
   price: Money;
   lineTotal: Money;
+  originalPrice?: Money | null;
+  saleName?: string | null;
   membershipDiscountEligible?: boolean;
 };
 
@@ -119,12 +121,18 @@ function itemsTable(items: readonly BillItem[]) {
 <td valign="top" style="padding:14px 12px;border-bottom:1px solid ${LINE};font-family:${FONT};">
 <div style="font-size:15px;font-weight:700;color:${INK};line-height:1.3;">${escapeHtml(item.productName)}</div>
 <div style="padding-top:4px;font-size:13px;color:${MUTED};">Size ${escapeHtml(item.variantSize)} &middot; ${escapeHtml(item.variantColor)}</div>
-<div style="padding-top:4px;font-size:13px;color:${MUTED};">${item.qty} &times; ${formatMoney(item.price)}</div>${noDiscount}
+<div style="padding-top:4px;font-size:13px;color:${MUTED};">${item.qty} &times; ${item.originalPrice ? `<s>${formatMoney(item.originalPrice)}</s> ` : ''}${formatMoney(item.price)}</div>${item.saleName ? `<div style="padding-top:4px;font-size:11px;font-weight:700;color:${ACCENT};">${escapeHtml(item.saleName)}</div>` : ''}${noDiscount}
 </td>
 <td valign="top" align="right" style="padding:14px 0;border-bottom:1px solid ${LINE};font-family:${FONT};font-size:15px;font-weight:700;color:${INK};white-space:nowrap;">${formatMoney(item.lineTotal)}</td>
 </tr>`;
   }).join('');
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid ${LINE};">${rows}</table>`;
+}
+
+/** What sales took off, shown as a note because the subtotal already includes it. */
+function savingsRow(items: readonly BillItem[]): BillRow[] {
+  const saved = items.reduce((sum, item) => item.originalPrice ? sum + (Number(item.originalPrice.toFixed(2)) - Number(item.price.toFixed(2))) * item.qty : sum, 0);
+  return saved > 0 ? [{ label: 'You saved in the sale', value: formatMoney(saved), muted: true }] : [];
 }
 
 function totalsTable(rows: readonly BillRow[]) {
@@ -175,7 +183,7 @@ export function posReceiptEmail(input: {
   const hasDiscount = Number(input.merchandiseDiscount.toFixed(2)) > 0;
   const rows: BillRow[] = [{ label: 'Subtotal', value: formatMoney(input.subtotal) }];
   if (hasDiscount) rows.push({ label: `Member discount${input.tierName ? ` (${input.tierName} ${formatPercent(input.membershipDiscountPercent)})` : ''}`, value: `-${formatMoney(input.merchandiseDiscount)}` });
-  rows.push({ label: 'Total paid', value: formatMoney(input.total), strong: true });
+  rows.push({ label: 'Total paid', value: formatMoney(input.total), strong: true }, ...savingsRow(input.items));
   const payment = input.paymentMethod === 'split' && input.cashAmount && input.qrAmount
     ? `QR ${formatMoney(input.qrAmount)} + Cash ${formatMoney(input.cashAmount)}`
     : input.paymentMethod === 'qr' ? 'QR payment' : 'Cash';
@@ -235,7 +243,7 @@ function webOrderRows(order: WebOrderBill, stage: 'confirmed' | 'delivered') {
   const rows: BillRow[] = [{ label: 'Subtotal', value: formatMoney(order.subtotal) }];
   if (Number(order.merchandiseDiscount.toFixed(2)) > 0) rows.push({ label: `Member discount${order.tierName ? ` (${order.tierName} ${formatPercent(order.membershipDiscountPercent)})` : ''}`, value: `-${formatMoney(order.merchandiseDiscount)}` });
   rows.push({ label: 'Delivery', value: formatMoney(order.shippingFee) });
-  rows.push({ label: 'Order total', value: formatMoney(order.total), strong: true });
+  rows.push({ label: 'Order total', value: formatMoney(order.total), strong: true }, ...savingsRow(order.items));
   if (order.paymentMethod === 'cod') {
     rows.push({ label: 'Paid in advance by QR', value: formatMoney(order.advancePaymentAmount), muted: true });
     rows.push({ label: stage === 'delivered' ? 'Paid to courier on delivery' : 'To pay the courier on delivery', value: formatMoney(order.codCollectionAmount), muted: true });

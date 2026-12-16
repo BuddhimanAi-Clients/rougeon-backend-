@@ -31,6 +31,8 @@ export async function getReceiptForStaff(
       sku: item.variantSku,
       qty: item.qty,
       price: item.price.toFixed(2),
+      originalPrice: item.originalPrice?.toFixed(2) ?? null,
+      saleName: item.saleName,
       lineTotal: item.price.mul(item.qty).toFixed(2),
       membershipDiscountEligible: item.membershipDiscountEligible,
       discountAmount: item.discountAmount.toFixed(2),
