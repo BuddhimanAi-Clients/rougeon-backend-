@@ -5,7 +5,7 @@ import { AppError } from '../errors/app-error.js';
 import { createEmailOutbox } from '../email/email.service.js';
 import { webOrderDeliveredEmail } from '../email/email-templates.js';
 import { changeInventory } from '../inventory/inventory.service.js';
-import { carrierOutcome, createNcmOrder, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError } from './ncm-client.js';
+import { carrierOutcome, createNcmOrder, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
 
@@ -39,7 +39,8 @@ export async function bookNcmShipment(orderId: string, input: BookingInput) {
     const current = await repository.orderForBooking(tx, orderId);
     if (!current) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     if (current.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
-    if (current.status !== OrderStatus.packed) throw new AppError(409, 'ORDER_NOT_PACKED', 'Pack the order before booking delivery');
+    // "shipped" without a booking was marked by hand; it can still be booked.
+    if (current.status !== OrderStatus.packed && current.status !== OrderStatus.shipped) throw new AppError(409, 'ORDER_NOT_PACKED', 'Pack the order before booking delivery');
     if (bookingInProgress(current.shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is already in progress');
     // Falls back to the delivery area the customer picked at checkout.
     const destinationBranch = input.destinationBranch ?? current.shippingBranch;
@@ -64,17 +65,17 @@ export async function bookNcmShipment(orderId: string, input: BookingInput) {
       fbranch: shipment.pickupBranch,
       branch: shipment.destinationBranch,
       package: shipment.packageDescription ?? `ROGUEON ${order.orderNumber}`,
-      vref_id: order.orderNumber,
+      vref_id: vendorReference(order.orderNumber),
       delivery_type: shipment.deliveryType,
       weight: shipment.weightGrams ? Math.max(1, shipment.weightGrams / 1000) : 1,
-      cod_charge: shipment.collectionAmount.toFixed(2),
+      cod_charge: rupees(shipment.collectionAmount),
     });
   } catch (error) {
     // Without a clear "no" from NCM the parcel may exist on their side, and a
     // blind retry would book a second pickup.
     const message = error instanceof NcmRejectedError
       ? `Nepal Can Move rejected this shipment: ${error.message}`
-      : `Nepal Can Move did not confirm this booking. Search the NCM portal for ${order.orderNumber} before retrying, so the parcel is not booked twice.`;
+      : `Nepal Can Move did not confirm this booking. Search the NCM portal for ${vendorReference(order.orderNumber)} before retrying, so the parcel is not booked twice.`;
     logger.warn('NCM booking failed', { orderId, error: errorText(error) });
     await repository.failShipment(shipment.id, message);
     throw new AppError(502, 'NCM_BOOKING_FAILED', message);

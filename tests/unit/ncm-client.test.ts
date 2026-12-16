@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Prisma } from '@prisma/client';
 
 process.env.SERVER_URL ??= 'http://localhost:3000';
 process.env.CORS_ORIGINS ??= 'http://localhost:5173';
@@ -48,4 +49,7 @@ test('rejectionReason and localPhone handle NCM formats', () => {
   assert.equal(ncm.localPhone('+977 984-7023226'), '9847023226');
   assert.equal(ncm.localPhone('00977 9847023226'), '9847023226');
   assert.equal(ncm.localPhone('9770123456'), '9770123456');
+  assert.equal(ncm.vendorReference('WEB-20261215-86CC97D9F1'), '86CC97D9F1');
+  assert.equal(ncm.rupees(new Prisma.Decimal('5100')), '5100');
+  assert.equal(ncm.rupees(new Prisma.Decimal('5100.5')), '5100.50');
 });

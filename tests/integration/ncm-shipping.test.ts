@@ -83,13 +83,23 @@ test('booking sends the order to NCM and marks it shipped once', async () => {
   await bookNcmShipment(id, { weightGrams: 500 });
   assert.deepEqual(bookings[0], {
     name: 'Test Buyer', phone: '9847023226', address: 'Main Road Itahari-3', fbranch: 'CHABAHIL', branch: 'ITAHARI',
-    package: `ROGUEON WEB-NCM-${sequence}`, vref_id: `WEB-NCM-${sequence}`, delivery_type: 'Door2Door', weight: 1, cod_charge: '1800.00',
+    package: `ROGUEON WEB-NCM-${sequence}`, vref_id: String(sequence), delivery_type: 'Door2Door', weight: 1, cod_charge: '1800',
   });
   const order = await stateOf(id);
   assert.equal(order.status, 'shipped');
   assert.equal(order.shipment?.carrierOrderId, String(7000 + sequence));
   await assert.rejects(bookNcmShipment(id, {}), { code: 'SHIPMENT_ALREADY_BOOKED' });
   assert.equal(bookings.length, 1);
+});
+
+test('an order marked shipped by hand can still be booked, a delivered one cannot', async () => {
+  const { id } = await packedOrder();
+  await prisma.order.update({ where: { id }, data: { status: OrderStatus.shipped } });
+  await bookNcmShipment(id, {});
+  assert.equal((await stateOf(id)).shipment?.bookingStatus, 'booked');
+  const other = await packedOrder();
+  await prisma.order.update({ where: { id: other.id }, data: { status: OrderStatus.delivered } });
+  await assert.rejects(bookNcmShipment(other.id, {}), { code: 'ORDER_NOT_PACKED' });
 });
 
 test('two bookings at once create one parcel', async () => {
