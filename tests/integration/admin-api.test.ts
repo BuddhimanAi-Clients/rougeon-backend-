@@ -249,7 +249,25 @@ test('complete Admin API contract', async (context) => {
     assert.equal((await api(`/api/v1/admin/stock/${variantId}/adjust`, { method: 'PATCH', cookie: admin.cookie, body: { adjustment: -100 } })).status, 409);
     assert.equal((await api('/api/v1/admin/stock/logs?reason=restock', { cookie: admin.cookie })).body.pagination.total, 1);
     assert.equal((await api('/api/v1/admin/stock/missing/restock', { method: 'PATCH', cookie: admin.cookie, body: { quantity: 1 } })).status, 404);
-    assert.equal((await api(`/api/v1/admin/variants/${variantId}`, { method: 'DELETE', cookie: admin.cookie })).status, 409);
+    // A variant with stock and history is hidden, not deleted, and can be restored.
+    const before = await prisma.productVariant.findUniqueOrThrow({ where: { id: variantId }, include: { _count: { select: { inventoryLogs: true } } } });
+    const removed = await api(`/api/v1/admin/variants/${variantId}`, { method: 'DELETE', cookie: admin.cookie });
+    assert.equal(removed.status, 200);
+    assert.equal(removed.body.data.result, 'archived');
+    const hidden = await prisma.productVariant.findUniqueOrThrow({ where: { id: variantId }, include: { _count: { select: { inventoryLogs: true } } } });
+    assert.ok(hidden.archivedAt);
+    assert.equal(hidden.stockQty, before.stockQty);
+    assert.equal(hidden._count.inventoryLogs, before._count.inventoryLogs);
+    const lowStock = await api('/api/v1/admin/dashboards/low-stock?threshold=100000', { cookie: admin.cookie });
+    assert.ok(!lowStock.body.data.some((row: { id: string }) => row.id === variantId));
+    const again = await api(`/api/v1/admin/products/${before.productId}/variants`, { method: 'POST', cookie: admin.cookie, body: { size: before.size, color: before.color, price: '10' } });
+    assert.equal(again.status, 409);
+    assert.equal(again.body.error.code, 'VARIANT_REMOVED');
+    assert.equal((await api(`/api/v1/admin/variants/${variantId}/restore`, { method: 'POST', cookie: cashier.cookie })).status, 403);
+    const restored = await api(`/api/v1/admin/variants/${variantId}/restore`, { method: 'POST', cookie: admin.cookie });
+    assert.equal(restored.status, 200);
+    assert.equal(restored.body.data.archivedAt, null);
+    assert.equal((await api('/api/v1/admin/variants/missing/restore', { method: 'POST', cookie: admin.cookie })).status, 404);
 
     const disposable = await api(`/api/v1/admin/products/${productId}/variants`, {
       method: 'POST', cookie: admin.cookie, body: { sku: 'DISPOSABLE', size: 'S', color: 'White', price: '10.00', initialStock: 0 },

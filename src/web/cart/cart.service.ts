@@ -74,7 +74,7 @@ async function requireSellableVariant(
   qty: number,
 ) {
   const variant = await cartRepository.findVariant(transaction, variantId);
-  if (!variant || variant.product.status !== ProductStatus.active) {
+  if (!variant || variant.archivedAt || variant.product.status !== ProductStatus.active) {
     throw new AppError(404, 'VARIANT_NOT_SELLABLE', 'Variant is not available');
   }
   if (variant.stockQty < qty) {
@@ -194,6 +194,7 @@ export async function mergeGuestCart(
     );
 
     for (const guestItem of guestCart.items) {
+      if (guestItem.variant.archivedAt) continue;
       const existing = existingByVariant.get(guestItem.variantId);
       const quantity = guestItem.qty + (existing?.qty ?? 0);
       if (quantity > MAX_CART_QUANTITY) {

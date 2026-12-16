@@ -241,6 +241,9 @@ Product photos stored in Cloudflare R2. Unique on `(productId, sortOrder)`.
 Audit trail of bulk imports run from Admin: `actorId` (nullable FK → User), `summary` JSON, `createdAt`, `completedAt` (set once photo uploads finish).
 
 ### product_variants
+
+`archivedAt` (nullable timestamp): set when Admin removes the variant. Removed variants are not sellable or listed, but keep their stock and history.
+
 The sellable unit — one row per size/colour combination of a product.
 
 | Field | Type | Notes |

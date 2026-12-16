@@ -156,6 +156,24 @@ test('complete implemented Website API contract', async (context) => {
     assert.equal((await api('/api/v1/products/draft-product')).status, 404);
   });
 
+  await context.test('a removed variant is not listed, searchable or addable to a cart', async () => {
+    await prisma.productVariant.update({ where: { id: secondaryVariant.id }, data: { archivedAt: new Date() } });
+    const detail = await api('/api/v1/products/classic-tee');
+    assert.deepEqual(detail.body.data.variants.map((variant: any) => variant.id), [primaryVariant.id]);
+    assert.equal((await api('/api/v1/products?search=TEE-BLK-L')).body.pagination.total, 0);
+    const refused = await api('/api/v1/cart/items', { method: 'POST', body: { variantId: secondaryVariant.id, qty: 1 } });
+    assert.equal(refused.status, 404);
+    assert.equal(refused.body.error.code, 'VARIANT_NOT_SELLABLE');
+
+    // With its only variant removed, the whole product leaves the catalogue.
+    await prisma.productVariant.updateMany({ where: { productId: cheaperProduct.id }, data: { archivedAt: new Date() } });
+    assert.equal((await api('/api/v1/products')).body.pagination.total, 1);
+
+    await prisma.productVariant.updateMany({ data: { archivedAt: null } });
+    assert.equal((await api('/api/v1/products')).body.pagination.total, 2);
+    assert.equal((await api('/api/v1/products?search=TEE-BLK-L')).body.pagination.total, 1);
+  });
+
   const guestStart = await api('/api/v1/cart');
   assert.equal(guestStart.status, 200);
   assert.ok(guestStart.cookie?.startsWith('guest_session_id='));

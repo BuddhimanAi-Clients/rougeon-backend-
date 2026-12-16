@@ -6,12 +6,15 @@ import * as variantRepository from './variant.repository.js';
 import { buildSku, nameKey, normalizeColour, normalizeSize } from '../../shared/catalog/catalog-text.js';
 
 function assertNotDuplicate(
-  siblings: Array<{ id: string; size: string; color: string }>,
+  siblings: Array<{ id: string; size: string; color: string; archivedAt: Date | null }>,
   size: string,
   color: string,
   exceptId?: string,
 ) {
-  const clash = siblings.some((variant) => variant.id !== exceptId && nameKey(variant.size) === nameKey(size) && nameKey(variant.color) === nameKey(color));
+  const clash = siblings.find((variant) => variant.id !== exceptId && nameKey(variant.size) === nameKey(size) && nameKey(variant.color) === nameKey(color));
+  if (clash?.archivedAt) {
+    throw new AppError(409, 'VARIANT_REMOVED', `${color} / ${size} was removed from this product earlier. Restore it instead of adding it again`);
+  }
   if (clash) {
     throw new AppError(409, 'VARIANT_ALREADY_EXISTS', `This product already has a ${color} / ${size} variant`);
   }
@@ -79,12 +82,18 @@ export async function deleteVariant(id: string) {
   const usage = await variantRepository.variantUsage(id);
   if (!usage) throw new AppError(404, 'VARIANT_NOT_FOUND', 'Variant was not found');
   const referenced = Object.values(usage._count).some((count) => count > 0);
+  // Anything with stock or history is hidden instead, so orders, sales and the audit log stay intact.
   if (usage.stockQty !== 0 || referenced) {
-    throw new AppError(
-      409,
-      'VARIANT_IN_USE',
-      'A stocked or referenced variant cannot be deleted with the current schema',
-    );
+    await variantRepository.archiveVariant(id);
+    return 'archived' as const;
   }
   await variantRepository.deleteVariant(id);
+  return 'deleted' as const;
+}
+
+export async function restoreVariant(id: string) {
+  if (!(await variantRepository.findVariant(id))) {
+    throw new AppError(404, 'VARIANT_NOT_FOUND', 'Variant was not found');
+  }
+  return variantRepository.restoreVariant(id);
 }

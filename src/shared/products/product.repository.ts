@@ -64,7 +64,7 @@ export async function listPublicProducts(query: PublicProductListQuery, sales: r
       SELECT p."id"
       FROM "products" AS p
       JOIN "categories" AS c ON c."id" = p."categoryId"
-      JOIN "product_variants" AS v ON v."productId" = p."id"
+      JOIN "product_variants" AS v ON v."productId" = p."id" AND v."archivedAt" IS NULL
       WHERE ${conditions}
       GROUP BY p."id", p."createdAt"
       ORDER BY ${order}
@@ -74,7 +74,7 @@ export async function listPublicProducts(query: PublicProductListQuery, sales: r
       SELECT COUNT(DISTINCT p."id")::int AS "count"
       FROM "products" AS p
       JOIN "categories" AS c ON c."id" = p."categoryId"
-      JOIN "product_variants" AS v ON v."productId" = p."id"
+      JOIN "product_variants" AS v ON v."productId" = p."id" AND v."archivedAt" IS NULL
       WHERE ${conditions}
     `),
   ]);
@@ -84,7 +84,7 @@ export async function listPublicProducts(query: PublicProductListQuery, sales: r
     where: { id: { in: productIds }, status: ProductStatus.active },
     include: {
       category: { select: { id: true, name: true, slug: true } },
-      variants: { orderBy: [{ sku: 'asc' }, { id: 'asc' }] },
+      variants: { where: { archivedAt: null }, orderBy: [{ sku: 'asc' }, { id: 'asc' }] },
       media: { orderBy: { sortOrder: 'asc' }, select: { publicUrl: true, color: true } },
     },
   });
@@ -104,7 +104,7 @@ export function findPublicProductBySlug(slug: string) {
     where: { slug, status: ProductStatus.active },
     include: {
       category: { select: { id: true, name: true, slug: true } },
-      variants: { orderBy: [{ sku: 'asc' }, { id: 'asc' }] },
+      variants: { where: { archivedAt: null }, orderBy: [{ sku: 'asc' }, { id: 'asc' }] },
       media: { orderBy: { sortOrder: 'asc' }, select: { publicUrl: true, color: true } },
     },
   });

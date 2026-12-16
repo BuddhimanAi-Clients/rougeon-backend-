@@ -13,14 +13,14 @@ const wishlistInclude = {
 
 export function findSellableVariant(variantId: string) {
   return prisma.productVariant.findFirst({
-    where: { id: variantId, product: { status: ProductStatus.active } },
+    where: { id: variantId, archivedAt: null, product: { status: ProductStatus.active } },
     select: { id: true },
   });
 }
 
 export function listWishlist(userId: string) {
   return prisma.wishlistItem.findMany({
-    where: { userId },
+    where: { userId, variant: { archivedAt: null } },
     include: wishlistInclude,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
   });

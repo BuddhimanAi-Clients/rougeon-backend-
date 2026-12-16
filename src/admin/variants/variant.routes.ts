@@ -21,6 +21,11 @@ variantRouter.patch(
   validateRequest({ params: variantIdParamsSchema, body: updateVariantBodySchema }),
   variantController.updateVariant,
 );
+variantRouter.post(
+  '/:variantId/restore',
+  validateRequest({ params: variantIdParamsSchema }),
+  variantController.restoreVariant,
+);
 variantRouter.delete(
   '/:variantId',
   validateRequest({ params: variantIdParamsSchema }),

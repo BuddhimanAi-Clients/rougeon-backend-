@@ -312,6 +312,30 @@ test('complete POS API contract', async (context) => {
     );
   });
 
+  await context.test('a removed variant is refused live but an offline sale of it still syncs', async () => {
+    const product = await prisma.product.create({
+      data: {
+        categoryId: category.id, name: 'Removed Tee', slug: 'pos-removed-tee', description: 'x', images: [], status: ProductStatus.active,
+        variants: { create: { sku: 'POS-REMOVED', size: 'M', color: 'White', price: new Prisma.Decimal('100.00'), stockQty: 2, archivedAt: new Date() } },
+      },
+      include: { variants: true },
+    });
+    const variantId = product.variants[0]!.id;
+    const live = await api('/api/v1/pos/sales', {
+      method: 'POST', cookie: cashier.cookie,
+      body: { items: [{ variantId, qty: 1 }], paymentMethod: 'cash', customerProfileId: customerProfile.id },
+    });
+    assert.equal(live.status, 404);
+    assert.equal(live.body.error.code, 'POS_SALE_VARIANT_NOT_FOUND');
+    const offline = await api('/api/v1/pos/sync', {
+      method: 'POST', cookie: cashier.cookie,
+      body: { sales: [{ clientSaleId: '20000000-0000-4000-8000-0000000000aa', occurredAt: '2026-08-20T07:00:00.000Z', items: [{ variantId, qty: 1 }], paymentMethod: 'cash' }] },
+    });
+    assert.equal(offline.status, 200);
+    assert.equal(offline.body.data.results[0].status, 'synced');
+    assert.equal((await prisma.productVariant.findUniqueOrThrow({ where: { id: variantId } })).stockQty, 1);
+  });
+
   await context.test('offline sync is idempotent and persists review state', async () => {
     await prisma.productVariant.update({
       where: { id: activeVariant.id },

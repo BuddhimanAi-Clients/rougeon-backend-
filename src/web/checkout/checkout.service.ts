@@ -132,7 +132,7 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
     const membershipLines: DiscountLineInput[] = [];
     const sales = await getActiveSales('web', { client: transaction });
     for (const item of cartState.items) {
-      if (item.variant.product.status !== ProductStatus.active) {
+      if (item.variant.archivedAt || item.variant.product.status !== ProductStatus.active) {
         throw new AppError(
           409,
           'PRODUCT_NOT_SELLABLE',

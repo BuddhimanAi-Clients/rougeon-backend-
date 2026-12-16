@@ -12,6 +12,9 @@ export const updateVariant: RequestHandler = async (request, response) => {
   response.status(200).json({ data: await variantService.updateVariant(variantId, validatedBody<UpdateVariantBody>(request)) });
 };
 export const deleteVariant: RequestHandler = async (request, response) => {
-  await variantService.deleteVariant(validatedParams<VariantIdParams>(request).variantId);
-  response.status(200).json({ message: 'Variant deleted' });
+  const result = await variantService.deleteVariant(validatedParams<VariantIdParams>(request).variantId);
+  response.status(200).json({ message: result === 'archived' ? 'Variant removed' : 'Variant deleted', data: { result } });
+};
+export const restoreVariant: RequestHandler = async (request, response) => {
+  response.status(200).json({ data: await variantService.restoreVariant(validatedParams<VariantIdParams>(request).variantId) });
 };

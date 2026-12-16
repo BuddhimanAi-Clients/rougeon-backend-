@@ -105,10 +105,12 @@ export function getStaffForSale(
 export function getVariantsForSale(
   transaction: Prisma.TransactionClient,
   variantIds: string[],
+  includeRemoved: boolean,
 ) {
   return transaction.productVariant.findMany({
     where: {
       id: { in: variantIds },
+      ...(includeRemoved ? {} : { archivedAt: null }),
       product: { status: ProductStatus.active },
     },
     select: {
