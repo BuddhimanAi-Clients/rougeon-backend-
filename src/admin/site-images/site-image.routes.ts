@@ -10,7 +10,7 @@ adminSiteImageRouter.get('/', async (_request, response) => {
 
 adminSiteImageRouter.put(
   '/:slot',
-  imageUpload(siteImages.MAX_SITE_IMAGE_BYTES, 1).single('image'),
+  imageUpload(siteImages.MAX_SITE_VIDEO_BYTES, 1).single('image'),
   mediaUploadError,
   async (request: import('express').Request, response: import('express').Response) => {
     response.status(200).json({ data: await siteImages.setSiteImage(request.params.slot, request.file) });

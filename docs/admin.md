@@ -360,3 +360,6 @@ sign-in photo, video stills, link preview). Slots are listed in
 * `GET /api/v1/admin/site-images` — replaced photos as `{ slot: url }`
 * `PUT /api/v1/admin/site-images/:slot` — multipart `image` (JPEG, PNG or WebP, up to 8 MB)
 * `DELETE /api/v1/admin/site-images/:slot` — back to the built-in photo
+
+The same routes replace the storefront videos: slots `home-hero-video`,
+`home-film-preview-video` and `home-film-video` accept MP4 or WebM up to 50 MB.

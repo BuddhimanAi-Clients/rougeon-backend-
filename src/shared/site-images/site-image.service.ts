@@ -1,6 +1,6 @@
 import { prisma } from '../../configs/database.config.js';
 import { AppError } from '../errors/app-error.js';
-import { createObjectKey, deleteObject, inspectImage, publicMediaUrl, uploadImage } from '../media/media.service.js';
+import { createObjectKey, deleteObject, inspectImage, inspectVideo, publicMediaUrl, uploadImage } from '../media/media.service.js';
 
 /** Every place on the storefront whose photo an Admin can replace. */
 export const SITE_IMAGE_SLOTS = [
@@ -25,11 +25,17 @@ export const SITE_IMAGE_SLOTS = [
   'share-preview',
 ] as const;
 
+/** Every place on the storefront whose video an Admin can replace. Stored the same way as the photos. */
+export const SITE_VIDEO_SLOTS = ['home-hero-video', 'home-film-preview-video', 'home-film-video'] as const;
+
 export const MAX_SITE_IMAGE_BYTES = 8 * 1024 * 1024;
+export const MAX_SITE_VIDEO_BYTES = 50 * 1024 * 1024;
+
+const isVideoSlot = (slot: string) => (SITE_VIDEO_SLOTS as readonly string[]).includes(slot);
 
 function requireSlot(slot: unknown) {
-  if (typeof slot !== 'string' || !(SITE_IMAGE_SLOTS as readonly string[]).includes(slot)) {
-    throw new AppError(404, 'SITE_IMAGE_SLOT_NOT_FOUND', 'There is no photo with that name on the website');
+  if (typeof slot !== 'string' || !([...SITE_IMAGE_SLOTS, ...SITE_VIDEO_SLOTS] as readonly string[]).includes(slot)) {
+    throw new AppError(404, 'SITE_IMAGE_SLOT_NOT_FOUND', 'There is no photo or video with that name on the website');
   }
   return slot;
 }
@@ -42,8 +48,8 @@ export async function getSiteImages() {
 
 export async function setSiteImage(rawSlot: unknown, file: Express.Multer.File | undefined) {
   const slot = requireSlot(rawSlot);
-  if (!file) throw new AppError(400, 'IMAGE_REQUIRED', 'Select an image');
-  const image = await inspectImage(file, MAX_SITE_IMAGE_BYTES);
+  if (!file) throw new AppError(400, 'IMAGE_REQUIRED', 'Select a file');
+  const image = isVideoSlot(slot) ? await inspectVideo(file, MAX_SITE_VIDEO_BYTES) : await inspectImage(file, MAX_SITE_IMAGE_BYTES);
   const previous = await prisma.siteImage.findUnique({ where: { slot } });
   const objectKey = createObjectKey(`site/${slot}`, image.extension);
   await uploadImage(objectKey, image);
