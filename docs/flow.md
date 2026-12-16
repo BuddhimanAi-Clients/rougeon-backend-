@@ -59,6 +59,8 @@ A guest never has a `userId` anywhere in their request context — only a `sessi
 ### 2.2 Browsing
 - Product listing/detail/category endpoints are public — no auth or guest cookie required just to browse (though the guest cookie will already be set from the first request regardless).
 
+- While a sale is live (Admin > Offers), listings, the cart and checkout all use the sale price, worked out from the schedule on each request. Nothing has to run when a sale starts or ends.
+
 ### 2.3 Cart
 - User adds item(s) to cart → backend looks up (or creates) a `carts` row matching their `sessionId` (guest) or `userId` (logged in), and inserts/updates `cart_items`.
 - Refreshing the page: cart persists, since the backend re-reads the same guest cookie or session, and looks up the same cart.
@@ -72,7 +74,7 @@ A guest never has a `userId` anywhere in their request context — only a `sessi
 2. `POST /checkout` — request includes the cart reference (guest `sessionId` or `userId` resolves it server-side) and either `shippingAddressId` (logged-in) or the guest address fields.
 3. Backend, inside this request:
    - Validates stock is available for every item in the cart.
-   - Snapshots each variant's current price into `order_items.price`.
+   - Snapshots each variant's current price into `order_items.price`, with `originalPrice` and `saleName` when it is on sale. If the subtotal differs from what the customer saw, it stops with `PRICES_CHANGED`.
    - Creates the `orders` row (`status: pending`, `paymentStatus: unpaid`) and `order_items` rows, from **the entire cart** (v1 has no partial-checkout — customer removes unwanted items from the cart first if they don't want everything).
    - Prices delivery server-side (live NCM rate + store collection charge) and applies any membership discount.
    - Creates a `payments` row (`status: awaiting_proof`, `amount` = order total, or the QR advance for COD) linked to the active QR configuration.

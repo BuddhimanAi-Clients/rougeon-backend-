@@ -117,6 +117,19 @@ enum EmailKind {
   web_delivery_receipt
 }
 
+enum SaleScope {
+  all
+  categories
+  products
+}
+
+enum SaleTheme {
+  classic
+  midnight
+  festive
+  dashain
+}
+
 enum ShipmentCarrier {
   nepal_can_move
 }
@@ -233,6 +246,7 @@ model Category {
   parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
   children Category[] @relation("CategoryHierarchy")
   products Product[]
+  saleCampaigns SaleCampaign[]
 
   @@index([parentId])
   @@map("categories")
@@ -253,6 +267,7 @@ model Product {
   category    Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   variants    ProductVariant[]
   media       ProductImage[]
+  saleCampaigns SaleCampaign[]
 
   @@index([categoryId])
   @@index([status])
@@ -293,6 +308,37 @@ model ProductImport {
 
   @@index([createdAt])
   @@map("product_imports")
+}
+
+// A scheduled discount, for example "Black Friday, 20% off everything". Product
+// prices are never edited: the sale price is worked out from this row while the
+// campaign is live, so nothing has to be put back when it ends.
+model SaleCampaign {
+  id                  String    @id @default(cuid())
+  name                String
+  // Short line under the name on the website banner.
+  headline            String?
+  percent             Int
+  scope               SaleScope
+  startsAt            DateTime
+  // Null runs until it is paused or ended.
+  endsAt              DateTime?
+  isPaused            Boolean   @default(false)
+  // Also used at the POS counter.
+  appliesInStore      Boolean   @default(true)
+  // When false a member gets the sale price or their tier price, whichever is lower.
+  stackWithMembership Boolean   @default(false)
+  showCountdown       Boolean   @default(true)
+  theme               SaleTheme @default(classic)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  // Scope "categories": the categories on sale.
+  categories          Category[]
+  // Scope "products": the products on sale. Any other scope: products left out.
+  products            Product[]
+
+  @@index([startsAt, endsAt])
+  @@map("sale_campaigns")
 }
 
 model ProductVariant {
@@ -431,6 +477,9 @@ model OrderItem {
   variantColor    String
   qty             Int
   price           Decimal        @db.Decimal(12, 2)
+  // Set when the item was sold in a sale: the normal price and the sale's name.
+  originalPrice Decimal? @db.Decimal(12, 2)
+  saleName      String?
   membershipDiscountEligible Boolean @default(true)
   discountAmount  Decimal        @default(0) @db.Decimal(12, 2)
   order           Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
@@ -600,6 +649,9 @@ model PosSaleItem {
   variantColor String
   qty          Int
   price        Decimal        @db.Decimal(12, 2)
+  // Set when the item was sold in a sale: the normal price and the sale's name.
+  originalPrice Decimal? @db.Decimal(12, 2)
+  saleName      String?
   membershipDiscountEligible Boolean @default(true)
   discountAmount Decimal      @default(0) @db.Decimal(12, 2)
   sale         PosSale        @relation(fields: [saleId], references: [id], onDelete: Cascade)

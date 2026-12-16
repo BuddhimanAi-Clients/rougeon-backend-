@@ -5,6 +5,12 @@ export type DiscountLineInput = {
   qty: number;
   /** Product-level switch set by an administrator. */
   eligible: boolean;
+  /**
+   * Set for an item on a sale that does not combine with membership: its normal
+   * price. The member then gets the lower of the sale price and their tier
+   * price, never both discounts.
+   */
+  originalPrice?: Prisma.Decimal | null;
 };
 
 export type DiscountResult = {
@@ -19,6 +25,9 @@ export type DiscountResult = {
 
 const ZERO = new Prisma.Decimal(0);
 
+const percentOf = (amount: Prisma.Decimal, percent: Prisma.Decimal) =>
+  amount.mul(percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+
 /**
  * Applies a membership percentage only to eligible lines.
  *
@@ -26,6 +35,9 @@ const ZERO = new Prisma.Decimal(0);
  * a fully-eligible bill identical to the previous whole-bill calculation. Each
  * eligible line then receives its rounded share and the largest eligible line
  * absorbs any rounding remainder, so the lines always add up to the total.
+ *
+ * Sale lines that do not combine with membership are worked out on their own:
+ * they only gain what the tier price takes off beyond the sale price.
  */
 export function computeMembershipDiscount(
   lines: readonly DiscountLineInput[],
@@ -33,26 +45,36 @@ export function computeMembershipDiscount(
 ): DiscountResult {
   let subtotal = ZERO;
   let eligibleSubtotal = ZERO;
-  for (const line of lines) {
+  let percentBase = ZERO;
+  let beyondSaleTotal = ZERO;
+  const lineDiscounts = lines.map(() => ZERO);
+  lines.forEach((line, index) => {
     const lineTotal = line.price.mul(line.qty);
     subtotal = subtotal.plus(lineTotal);
-    if (line.eligible) eligibleSubtotal = eligibleSubtotal.plus(lineTotal);
-  }
+    if (!line.eligible) return;
+    eligibleSubtotal = eligibleSubtotal.plus(lineTotal);
+    if (!line.originalPrice) {
+      percentBase = percentBase.plus(lineTotal);
+      return;
+    }
+    const originalTotal = line.originalPrice.mul(line.qty);
+    const beyondSale = percentOf(originalTotal, percent).minus(originalTotal.minus(lineTotal));
+    if (beyondSale.gt(0)) {
+      lineDiscounts[index] = beyondSale;
+      beyondSaleTotal = beyondSaleTotal.plus(beyondSale);
+    }
+  });
 
-  const applies = percent.gt(0) && eligibleSubtotal.gt(0);
-  const discount = applies
-    ? eligibleSubtotal.mul(percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
-    : ZERO;
-
-  const lineDiscounts = lines.map(() => ZERO);
+  const applies = percent.gt(0) && percentBase.gt(0);
+  const percentDiscount = applies ? percentOf(percentBase, percent) : ZERO;
   if (applies) {
     let allocated = ZERO;
     let largestIndex = -1;
     let largestTotal = ZERO;
     lines.forEach((line, index) => {
-      if (!line.eligible) return;
+      if (!line.eligible || line.originalPrice) return;
       const lineTotal = line.price.mul(line.qty);
-      const share = lineTotal.mul(percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      const share = percentOf(lineTotal, percent);
       lineDiscounts[index] = share;
       allocated = allocated.plus(share);
       if (largestIndex === -1 || lineTotal.gt(largestTotal)) {
@@ -60,11 +82,11 @@ export function computeMembershipDiscount(
         largestTotal = lineTotal;
       }
     });
-    const remainder = discount.minus(allocated);
+    const remainder = percentDiscount.minus(allocated);
     if (largestIndex !== -1 && !remainder.isZero()) {
       lineDiscounts[largestIndex] = lineDiscounts[largestIndex]!.plus(remainder);
     }
   }
 
-  return { subtotal, eligibleSubtotal, discount, lineDiscounts };
+  return { subtotal, eligibleSubtotal, discount: percentDiscount.plus(beyondSaleTotal), lineDiscounts };
 }

@@ -18,6 +18,8 @@ const saleItemSelect = {
   variantColor: true,
   qty: true,
   price: true,
+  originalPrice: true,
+  saleName: true,
   membershipDiscountEligible: true,
   discountAmount: true,
 } satisfies Prisma.PosSaleItemSelect;
@@ -58,6 +60,8 @@ export type CreateSaleItemInput = {
   variantColor: string;
   qty: number;
   price: Prisma.Decimal;
+  originalPrice: Prisma.Decimal | null;
+  saleName: string | null;
   membershipDiscountEligible: boolean;
   discountAmount: Prisma.Decimal;
 };
@@ -113,7 +117,7 @@ export function getVariantsForSale(
       size: true,
       color: true,
       price: true,
-      product: { select: { name: true, images: true, membershipDiscountEligible: true, media: { orderBy: { sortOrder: 'asc' }, take: 1, select: { publicUrl: true } } } },
+      product: { select: { id: true, categoryId: true, name: true, images: true, membershipDiscountEligible: true, media: { orderBy: { sortOrder: 'asc' }, take: 1, select: { publicUrl: true } } } },
     },
   });
 }
@@ -165,6 +169,8 @@ export function createSaleWithItems(
           variantColor: item.variantColor,
           qty: item.qty,
           price: item.price,
+          originalPrice: item.originalPrice,
+          saleName: item.saleName,
           membershipDiscountEligible: item.membershipDiscountEligible,
           discountAmount: item.discountAmount,
         })),

@@ -30,6 +30,13 @@ test('carrierOutcome reads real NCM histories', () => {
   assert.equal(outcome(...sent, 'Undelivered'), 'in_transit');
 });
 
+test('orderCancelled reads the order details, not the payment', () => {
+  assert.equal(ncm.orderCancelled({ orderid: 134, last_delivery_status: 'Cancelled', payment_status: 'Pending' }), true);
+  assert.equal(ncm.orderCancelled([{ orderid: 134, status: 'CANCELLED' }]), true);
+  assert.equal(ncm.orderCancelled({ orderid: 134, last_delivery_status: 'Delivered', payment_status: 'Cancelled' }), false);
+  assert.equal(ncm.orderCancelled(null), false);
+});
+
 test('parseStatusHistory returns the oldest first and keeps ties in order', () => {
   const rows = ncm.parseStatusHistory([
     { orderid: 1, status: 'Sent to Vendor', added_time: '2026-09-25T19:14:00+05:45' },

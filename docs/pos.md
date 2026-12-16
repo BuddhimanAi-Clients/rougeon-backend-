@@ -204,11 +204,20 @@ currently active under Admin > Payment QR (the same one Website checkout uses). 
   `membershipDiscountWaivedAmount` and `membershipDiscountWaivedReason`; the acting staff member and
   time are the sale's `staffId` and `createdAt`. The full amount paid still accrues membership spend.
 
+### Sales and offers at the counter
+
+- The POS reads the catalogue with `GET /api/v1/products?channel=pos`, which leaves out website-only sales.
+- `POST /api/v1/pos/sales` accepts `expectedSubtotal`, the subtotal on the cashier's screen. If a sale started
+  or ended in between, the server answers `409 PRICES_CHANGED` and records nothing; the POS then refreshes the ticket.
+- Offline sales are priced with the sales that were live at `occurredAt`, not at sync time.
+- On a sale that does not combine with membership, a member pays the sale price or their tier price,
+  whichever is lower. `discountAmount` holds only what the tier takes off beyond the sale price.
+
 ### Receipt shape
 
 `GET /api/v1/pos/receipts/:saleId` additionally returns `itemCount`, `discount { amount, percent,
 tierName, waived }`, `customer { name, phone } | null`, `footerNote`, and per item `productName`,
-`size`, `color`, `membershipDiscountEligible`, `discountAmount`. `storeInfo` gains `phone` and `pan`
+`size`, `color`, `originalPrice`, `saleName`, `membershipDiscountEligible`, `discountAmount`. `storeInfo` gains `phone` and `pan`
 only when `STORE_PHONE` / `STORE_PAN` are configured. The POS renders it as an 80 mm (or 58 mm)
 thermal receipt.
 

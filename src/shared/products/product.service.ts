@@ -1,6 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { AppError } from '../errors/app-error.js';
 import { paginatedResult } from '../http/pagination.js';
+import { applySale, saleForProduct, saleSummary, type ActiveSale, type SaleChannel } from '../promotions/sale-pricing.js';
+import { getActiveSales } from '../promotions/sale.service.js';
 import * as productRepository from './product.repository.js';
 import type { PublicProductListQuery } from './product.schemas.js';
 
@@ -16,27 +18,28 @@ function imageUrls(images: Prisma.JsonValue) {
 
 export function toPublicProduct(
   product: NonNullable<PublicProductRecord>,
+  sales: readonly ActiveSale[],
   includeExactStock = false,
 ) {
-  const variants = product.variants.map((variant) => ({
+  const sale = saleForProduct(sales, { productId: product.id, categoryId: product.categoryId });
+  const pricing = product.variants.map((variant) => applySale(variant.price, sale));
+  const variants = product.variants.map((variant, index) => ({
     id: variant.id,
     sku: variant.sku,
     size: variant.size,
     color: variant.color,
-    price: variant.price.toFixed(2),
+    price: pricing[index]!.price.toFixed(2),
+    // The normal price while the variant is on sale, otherwise null.
+    originalPrice: pricing[index]!.originalPrice?.toFixed(2) ?? null,
     available: variant.stockQty > 0,
     // The storefront uses this only to prevent selecting an impossible quantity.
     // Checkout and inventory deductions still enforce the authoritative value.
     stockQty: variant.stockQty,
   }));
-  const prices = product.variants.map((variant) => variant.price);
-  const firstPrice = prices[0];
-  const minimumPrice = firstPrice
-    ? prices.slice(1).reduce(
-        (minimum, price) => (price.lessThan(minimum) ? price : minimum),
-        firstPrice,
-      )
-    : undefined;
+  const cheapest = pricing.reduce<(typeof pricing)[number] | undefined>(
+    (minimum, entry) => (!minimum || entry.price.lessThan(minimum.price) ? entry : minimum),
+    undefined,
+  );
 
   return {
     id: product.id,
@@ -50,7 +53,9 @@ export function toPublicProduct(
     createdAt: product.createdAt,
     category: product.category,
     variants,
-    minPrice: minimumPrice?.toFixed(2) ?? null,
+    minPrice: cheapest?.price.toFixed(2) ?? null,
+    minOriginalPrice: cheapest?.originalPrice?.toFixed(2) ?? null,
+    sale: saleSummary(pricing.find((entry) => entry.sale)?.sale ?? null),
     available: variants.some((variant) => variant.available),
   };
 }
@@ -59,18 +64,19 @@ export async function getPublicProducts(
   query: PublicProductListQuery,
   includeExactStock = false,
 ) {
-  const { products, total } = await productRepository.listPublicProducts(query);
+  const sales = await getActiveSales(query.channel);
+  const { products, total } = await productRepository.listPublicProducts(query, sales);
   return paginatedResult(
-    products.map((product) => toPublicProduct(product, includeExactStock)),
+    products.map((product) => toPublicProduct(product, sales, includeExactStock)),
     total,
     query,
   );
 }
 
-export async function getPublicProduct(slug: string, includeExactStock = false) {
+export async function getPublicProduct(slug: string, channel: SaleChannel, includeExactStock = false) {
   const product = await productRepository.findPublicProductBySlug(slug);
   if (!product) {
     throw new AppError(404, 'PRODUCT_NOT_FOUND', 'Product was not found');
   }
-  return toPublicProduct(product, includeExactStock);
+  return toPublicProduct(product, await getActiveSales(channel), includeExactStock);
 }

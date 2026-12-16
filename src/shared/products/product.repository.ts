@@ -1,11 +1,13 @@
 import { Prisma, ProductStatus } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
+import { onSaleSql, salePriceSql, type ActiveSale } from '../promotions/sale-pricing.js';
 import type { PublicProductListQuery } from './product.schemas.js';
 
 type ProductIdRow = { id: string };
 type CountRow = { count: number };
 
-function publicProductConditions(query: PublicProductListQuery) {
+function publicProductConditions(query: PublicProductListQuery, sales: readonly ActiveSale[]) {
+  const price = salePriceSql(sales);
   const conditions: Prisma.Sql[] = [
     Prisma.sql`p."status" = ${ProductStatus.active}::"ProductStatus"`,
   ];
@@ -24,35 +26,37 @@ function publicProductConditions(query: PublicProductListQuery) {
   }
   if (query.minPrice !== undefined) {
     conditions.push(
-      Prisma.sql`v."price" >= ${new Prisma.Decimal(query.minPrice)}`,
+      Prisma.sql`${price} >= ${new Prisma.Decimal(query.minPrice)}`,
     );
   }
   if (query.maxPrice !== undefined) {
     conditions.push(
-      Prisma.sql`v."price" <= ${new Prisma.Decimal(query.maxPrice)}`,
+      Prisma.sql`${price} <= ${new Prisma.Decimal(query.maxPrice)}`,
     );
   }
+  if (query.onSale) conditions.push(onSaleSql(sales));
 
   return Prisma.join(conditions, ' AND ');
 }
 
-function publicProductOrder(query: PublicProductListQuery) {
+function publicProductOrder(query: PublicProductListQuery, sales: readonly ActiveSale[]) {
+  const price = salePriceSql(sales);
   // Keep products with at least one buyable variant ahead of sold-out products
   // across every catalogue sort and page.  The secondary sort remains the
   // customer-selected one, so this is stable and database-side.
   const availability = Prisma.sql`MAX(CASE WHEN v."stockQty" > 0 THEN 1 ELSE 0 END) DESC`;
   if (query.sort === 'price_asc') {
-    return Prisma.sql`${availability}, MIN(v."price") ASC, p."id" ASC`;
+    return Prisma.sql`${availability}, MIN(${price}) ASC, p."id" ASC`;
   }
   if (query.sort === 'price_desc') {
-    return Prisma.sql`${availability}, MIN(v."price") DESC, p."id" ASC`;
+    return Prisma.sql`${availability}, MIN(${price}) DESC, p."id" ASC`;
   }
   return Prisma.sql`${availability}, p."createdAt" DESC, p."id" ASC`;
 }
 
-export async function listPublicProducts(query: PublicProductListQuery) {
-  const conditions = publicProductConditions(query);
-  const order = publicProductOrder(query);
+export async function listPublicProducts(query: PublicProductListQuery, sales: readonly ActiveSale[]) {
+  const conditions = publicProductConditions(query, sales);
+  const order = publicProductOrder(query, sales);
   const offset = (query.page - 1) * query.limit;
 
   const [idRows, countRows] = await prisma.$transaction([

@@ -4,6 +4,7 @@ import { validateRequest } from '../validation/validation.middleware.js';
 import * as productController from './product.controller.js';
 import {
   publicProductListQuerySchema,
+  publicProductQuerySchema,
   publicProductSlugParamsSchema,
 } from './product.schemas.js';
 
@@ -18,6 +19,6 @@ sharedProductRouter.get(
 sharedProductRouter.get(
   '/products/:slug',
   optionalAuth,
-  validateRequest({ params: publicProductSlugParamsSchema }),
+  validateRequest({ params: publicProductSlugParamsSchema, query: publicProductQuerySchema }),
   productController.getProduct,
 );

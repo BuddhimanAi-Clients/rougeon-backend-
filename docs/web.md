@@ -106,6 +106,16 @@ Rules:
 - Pagination limits are bounded by the server.
 - Product search may match product name and SKU according to the shared-products contract.
 
+Sales:
+
+- While a product is on sale, each variant's `price` is the sale price and `originalPrice` the normal one
+  (otherwise null). The product carries `minPrice`, `minOriginalPrice` and
+  `sale { id, name, percent, endsAt, showCountdown, theme, stackWithMembership } | null`.
+- `onSale=true` lists only products on sale. Price filters and sorting use the sale price.
+- `channel=pos` gives in-store prices, without website-only sales; the default is `web`.
+- `GET /api/v1/sales/current` lists the live sales, widest first, for the bar, banner and countdown:
+  `id`, `name`, `headline`, `percent`, `scope`, `coversEverything`, `startsAt`, `endsAt`, `showCountdown`, `theme`.
+
 The homepage reuses the Product endpoint, for example:
 
 ```http
@@ -143,7 +153,7 @@ POST   /api/v1/cart/merge
 GET /api/v1/cart
 ```
 
-Returns the current cart, items, product/variant display data, current availability and totals calculated from current server-side prices. Cart totals are previews and are recalculated at checkout.
+Returns the current cart, items, product/variant display data, current availability and totals calculated from current server-side prices. Cart totals are previews and are recalculated at checkout. `savings` is what sales take off the bag, and items on sale carry `variant.originalPrice` and `product.sale`.
 
 ### Add item
 
@@ -312,6 +322,9 @@ The request never contains `cartId`.
 `paymentMethod` is `qr` (default) or `cod`. `deliveryType` is `Door2Door` (default) or `Door2Branch`.
 
 The selected address must belong to the authenticated customer.
+
+Both checkout requests may send `expectedSubtotal` (for example `"4859.00"`), the subtotal the customer is looking at. If a
+sale started or ended since, checkout answers `409 PRICES_CHANGED` and creates no order.
 
 ### Guest checkout request
 

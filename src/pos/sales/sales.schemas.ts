@@ -49,6 +49,9 @@ export const createSaleBodySchema = z
     paymentMethod: posPaymentMethodSchema,
     split: splitPaymentSchema.optional(),
     customerProfileId: z.string().trim().min(1).max(128),
+    // The subtotal on the cashier's screen, so a sale that starts or ends
+    // mid-ticket never changes the amount after the customer has paid.
+    expectedSubtotal: splitAmountSchema.optional(),
     // A cashier may withhold a membership discount the customer qualifies for.
     // The server decides whether there was a discount to withhold and records
     // who did it and why; it can never be used to grant a discount.

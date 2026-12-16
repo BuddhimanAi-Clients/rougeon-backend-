@@ -5,7 +5,7 @@ const wishlistInclude = {
   variant: {
     include: {
       product: {
-        select: { id: true, name: true, slug: true, images: true, status: true },
+        select: { id: true, name: true, slug: true, categoryId: true, images: true, status: true },
       },
     },
   },

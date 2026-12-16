@@ -5,6 +5,7 @@ import {
 } from '../validation/validation.middleware.js';
 import type {
   PublicProductListQuery,
+  PublicProductQuery,
   PublicProductSlugParams,
 } from './product.schemas.js';
 import * as productService from './product.service.js';
@@ -38,8 +39,9 @@ export const listProducts: RequestHandler = async (request, response) => {
 
 export const getProduct: RequestHandler = async (request, response) => {
   const { slug } = validatedParams<PublicProductSlugParams>(request);
+  const { channel } = validatedQuery<PublicProductQuery>(request);
   const includeExactStock = configureStockAwareCaching(request, response);
   response.status(200).json({
-    data: await productService.getPublicProduct(slug, includeExactStock),
+    data: await productService.getPublicProduct(slug, channel, includeExactStock),
   });
 };

@@ -13,7 +13,9 @@ import type { CartOwner } from '../cart/cart.schemas.js';
 import { paymentInstructions } from '../payments/payment-instructions.service.js';
 import { requireCompleteUserProfile } from '../../shared/customers/customer.service.js';
 import { membershipSnapshot, quoteMembership } from '../../shared/membership/membership.service.js';
-import { computeMembershipDiscount } from '../../shared/membership/discount.js';
+import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/membership/discount.js';
+import { priceVariant } from '../../shared/promotions/sale-pricing.js';
+import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { quoteDelivery } from '../../shared/shipping/rates.service.js';
 import type { CheckoutBody } from './checkout.schemas.js';
 import * as checkoutRepository from './checkout.repository.js';
@@ -127,6 +129,8 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
     }
 
     const orderItems: Array<Prisma.OrderItemUncheckedCreateWithoutOrderInput & { price: Prisma.Decimal; membershipDiscountEligible: boolean }> = [];
+    const membershipLines: DiscountLineInput[] = [];
+    const sales = await getActiveSales('web', { client: transaction });
     for (const item of cartState.items) {
       if (item.variant.product.status !== ProductStatus.active) {
         throw new AppError(
@@ -142,6 +146,9 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
           `Insufficient stock for ${item.variant.sku}`,
         );
       }
+      const { price, originalPrice, sale } = priceVariant(sales, item.variant);
+      const eligible = item.variant.product.membershipDiscountEligible;
+      membershipLines.push({ price, qty: item.qty, eligible, originalPrice: sale?.stackWithMembership ? null : originalPrice });
       orderItems.push({
         variantId: item.variant.id,
         productName: item.variant.product.name,
@@ -150,18 +157,20 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
         variantSize: item.variant.size,
         variantColor: item.variant.color,
         qty: item.qty,
-        price: item.variant.price,
-        membershipDiscountEligible: item.variant.product.membershipDiscountEligible,
+        price,
+        originalPrice,
+        saleName: sale?.name ?? null,
+        membershipDiscountEligible: eligible,
       });
     }
 
     // The tier percentage only reaches products an administrator left eligible.
-    const discount = computeMembershipDiscount(
-      orderItems.map((item) => ({ price: item.price, qty: item.qty, eligible: item.membershipDiscountEligible })),
-      membershipDiscountPercent,
-    );
+    const discount = computeMembershipDiscount(membershipLines, membershipDiscountPercent);
     orderItems.forEach((item, index) => { item.discountAmount = discount.lineDiscounts[index] ?? new Prisma.Decimal(0); });
     const subtotal = discount.subtotal;
+    if (input.expectedSubtotal !== undefined && !subtotal.equals(input.expectedSubtotal)) {
+      throw new AppError(409, 'PRICES_CHANGED', 'Prices in your bag have changed. Please review your bag and try again.');
+    }
     const merchandiseDiscount = discount.discount;
     if (merchandiseDiscount.isZero()) membershipDiscountPercent = new Prisma.Decimal(0);
     const discountedMerchandise = subtotal.minus(merchandiseDiscount);

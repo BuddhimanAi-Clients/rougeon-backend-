@@ -6,11 +6,13 @@ import { checkoutRouter } from './checkout/checkout.routes.js';
 import { orderRouter } from './orders/order.routes.js';
 import { wishlistRouter } from './wishlist/wishlist.routes.js';
 import { paymentRouter } from './payments/payment.routes.js';
+import { saleRouter } from '../shared/promotions/sale.routes.js';
 import { webCustomerRouter } from './customers/customer.routes.js';
 
 export const webRouter = Router();
 
 webRouter.use('/categories', categoryRouter);
+webRouter.use('/sales', saleRouter);
 webRouter.use('/cart', cartRouter);
 webRouter.use('/wishlist', wishlistRouter);
 webRouter.use('/addresses', addressRouter);

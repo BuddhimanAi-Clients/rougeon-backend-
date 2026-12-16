@@ -1,5 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
+import { priceVariant, saleSummary, type ActiveSale } from '../../shared/promotions/sale-pricing.js';
+import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import * as wishlistRepository from './wishlist.repository.js';
 
 type WishlistRecord = Awaited<
@@ -12,7 +14,8 @@ function images(value: Prisma.JsonValue) {
     : [];
 }
 
-function wishlistItemResponse(item: WishlistRecord) {
+function wishlistItemResponse(item: WishlistRecord, sales: readonly ActiveSale[]) {
+  const { price, originalPrice, sale } = priceVariant(sales, item.variant);
   return {
     id: item.id,
     createdAt: item.createdAt,
@@ -21,7 +24,8 @@ function wishlistItemResponse(item: WishlistRecord) {
       sku: item.variant.sku,
       size: item.variant.size,
       color: item.variant.color,
-      price: item.variant.price.toFixed(2),
+      price: price.toFixed(2),
+      originalPrice: originalPrice?.toFixed(2) ?? null,
       available:
         item.variant.product.status === 'active' && item.variant.stockQty > 0,
     },
@@ -30,12 +34,14 @@ function wishlistItemResponse(item: WishlistRecord) {
       name: item.variant.product.name,
       slug: item.variant.product.slug,
       images: images(item.variant.product.images),
+      sale: saleSummary(sale),
     },
   };
 }
 
 export async function getWishlist(userId: string) {
-  return (await wishlistRepository.listWishlist(userId)).map(wishlistItemResponse);
+  const [items, sales] = await Promise.all([wishlistRepository.listWishlist(userId), getActiveSales('web')]);
+  return items.map((item) => wishlistItemResponse(item, sales));
 }
 
 export async function addItem(userId: string, variantId: string) {
@@ -44,6 +50,7 @@ export async function addItem(userId: string, variantId: string) {
   }
   return wishlistItemResponse(
     await wishlistRepository.addWishlistItem(userId, variantId),
+    await getActiveSales('web'),
   );
 }
 
