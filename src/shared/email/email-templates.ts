@@ -63,7 +63,12 @@ function storeUrl() {
 
 function layout(input: { preheader: string; heading: string; intro: string; body: string }) {
   const site = storeUrl();
-  const wordmark = `<span style="font-family:Impact,'Arial Narrow',${FONT};font-size:30px;letter-spacing:1px;color:#ffffff;text-decoration:none;">ROGUEON<sup style="font-family:Arial,sans-serif;font-size:10px;">&reg;</sup></span>`;
+  // The logo is an image (star and wordmark in the brand font) served by the
+  // storefront, because mail apps do not have the brand font. If images are
+  // blocked, the alt text is styled to look like the wordmark.
+  const wordmark = site
+    ? `<img src="${escapeHtml(site)}/brand/email-logo.png" width="280" height="64" alt="ROGUEON" style="display:block;margin:0 auto;width:280px;max-width:100%;height:auto;border:0;outline:none;font-family:Impact,'Arial Narrow',${FONT};font-size:30px;letter-spacing:1px;color:#ffffff;">`
+    : `<span style="font-family:Impact,'Arial Narrow',${FONT};font-size:30px;letter-spacing:1px;color:#ffffff;text-decoration:none;">ROGUEON<sup style="font-family:Arial,sans-serif;font-size:10px;">&reg;</sup></span>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -77,7 +82,7 @@ function layout(input: { preheader: string; heading: string; intro: string; body
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${PAPER};">
 <tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border:1px solid ${LINE};">
-<tr><td align="center" style="background:${INK};padding:28px 24px;">${site ? `<a href="${escapeHtml(site)}" style="text-decoration:none;">${wordmark}</a>` : wordmark}<div style="font-family:${FONT};font-size:10px;letter-spacing:3px;color:#b9b9b6;text-transform:uppercase;padding-top:8px;">Break &#9733; rules &#9733; repeat</div></td></tr>
+<tr><td align="center" style="background:${INK};padding:22px 24px 24px 24px;">${site ? `<a href="${escapeHtml(site)}" style="text-decoration:none;">${wordmark}</a>` : wordmark}<div style="font-family:${FONT};font-size:10px;letter-spacing:3px;color:#b9b9b6;text-transform:uppercase;padding-top:8px;">Break &#9733; rules &#9733; repeat</div></td></tr>
 <tr><td style="padding:32px 28px 8px 28px;font-family:${FONT};color:${INK};">
 <h1 style="margin:0 0 12px 0;font-family:${FONT};font-size:22px;line-height:1.25;font-weight:800;letter-spacing:.3px;text-transform:uppercase;color:${INK};">${escapeHtml(input.heading)}</h1>
 <p style="margin:0;font-size:15px;line-height:1.6;color:#2b2c2f;">${input.intro}</p>

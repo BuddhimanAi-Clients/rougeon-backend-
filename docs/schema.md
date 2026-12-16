@@ -402,7 +402,7 @@ Nepal Can Move booking for an order (at most one per order).
 | createdAt / updatedAt | datetime | |
 
 ### shipment_events
-Raw NCM webhook events, deduplicated on `(shipmentId, payloadHash)`: `event`, `status`, `occurredAt`, `receivedAt`, `payloadHash`, `rawPayload` JSON, `isTest`.
+The parcel's NCM status history, replaced on every status check (a webhook event is kept until the next check), unique on `(shipmentId, payloadHash)`: `event`, `status`, `occurredAt`, `receivedAt`, `payloadHash`, `rawPayload` JSON, `isTest`.
 
 ---
 

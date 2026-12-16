@@ -17,6 +17,7 @@ import { paginatedResult } from '../../shared/http/pagination.js';
 import { changeInventory } from '../../shared/inventory/inventory.service.js';
 import { getPrivateObject } from '../../shared/media/media.service.js';
 import { accrueMembership } from '../../shared/membership/membership.service.js';
+import { bookingInProgress } from '../../shared/shipping/shipping.service.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { webOrderConfirmedEmail } from '../../shared/email/email-templates.js';
 import type { ListOrdersQuery, RefundOrderBody, UpdateOrderStatusBody } from './orders-admin.schemas.js';
@@ -202,11 +203,6 @@ export function verifyPayment(id: string, adminId: string, action: 'confirm' | '
   });
 }
 
-function isConfirmedWarehouseReturn(shipment: { carrierStatus: string | null; events: Array<{ event: string; status: string }> }) {
-  const returned = /(?:returned[_ -]?to[_ -]?(?:warehouse|sender)|return[_ -]?(?:completed|delivered))/i;
-  return returned.test(shipment.carrierStatus ?? '') || shipment.events.some((event) => returned.test(event.event) || returned.test(event.status));
-}
-
 /**
  * Cancelling a COD order creates a staff-visible refund task. Actual money is
  * returned manually; completion is recorded only after the staff member does it.
@@ -227,11 +223,13 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
     if (order.refundStatus) throw new AppError(409, 'REFUND_ALREADY_RECORDED', 'A refund has already been recorded for this order.');
     if (order.paymentStatus !== OrderPaymentStatus.paid || order.advancePaymentAmount.lte(0)) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'The COD advance must be verified before it can be refunded.');
     const shipment = order.shipment;
-    const wasReturned = shipment?.bookingStatus === ShipmentBookingStatus.booked && isConfirmedWarehouseReturn(shipment);
-    if (shipment?.bookingStatus === ShipmentBookingStatus.booked && !wasReturned) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'This order is with Nepal Can Move. A refund can be requested only after its confirmed return to the warehouse.');
+    if (bookingInProgress(shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is in progress. Try again in a moment.');
+    // Only a completed return cancels an order that is booked with the courier.
+    const wasReturned = shipment?.bookingStatus === ShipmentBookingStatus.booked && order.status === OrderStatus.cancelled;
+    if (shipment?.bookingStatus === ShipmentBookingStatus.booked && !wasReturned) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'This order is with Nepal Can Move. A refund can be requested only after the parcel is returned to the store.');
     if (!wasReturned && order.status !== OrderStatus.confirmed && order.status !== OrderStatus.packed) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Only confirmed or packed COD orders may be cancelled before courier handoff.');
 
-    // A confirmed NCM warehouse-return event has already restored stock.
+    // The completed return has already restored stock.
     if (!wasReturned) {
       for (const item of order.items) {
         await changeInventory({ transaction, variantId: item.variantId, changeQty: item.qty, reason: InventoryReason.restock, source: InventorySource.admin, referenceId: id });
@@ -241,7 +239,7 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
       status: OrderStatus.cancelled,
       refundStatus: RefundStatus.pending,
       refundAmount: order.advancePaymentAmount,
-      refundReason: input.reason ?? (wasReturned ? 'COD order returned to warehouse' : 'Cancelled before courier handoff'),
+      refundReason: input.reason ?? (wasReturned ? 'COD order returned to store' : 'Cancelled before courier handoff'),
       refundRequestedAt: new Date(),
     });
     return orderRepository.findOrderDetailInTransaction(transaction, id);

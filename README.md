@@ -107,8 +107,10 @@ the `postgres` service on port `5432`.
 
 In production, Better Auth rate-limits auth routes in memory: sign-in 5 per
 minute, sign-up 10 per hour, password-reset and verification emails 5 per 15
-minutes (per IP and route). Behind a proxy or load balancer set
-`TRUST_PROXY=true`, otherwise every visitor shares one limit.
+minutes (per IP and route). It reads the visitor's IP from `X-Forwarded-For`,
+which the proxy must set to a single address; otherwise every visitor shares one
+limit. The separate email limiter uses Express's IP and needs `TRUST_PROXY=true`
+behind a proxy.
 
 Email verification and password-reset delivery use Resend when its environment
 variables are configured. Local development defaults to console-only email; set

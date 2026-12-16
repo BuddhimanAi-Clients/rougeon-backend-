@@ -94,6 +94,7 @@ PATCH /api/v1/admin/orders/:id/verify-payment                confirm or reject a
 GET   /api/v1/admin/orders/:id/payments/:paymentId/proof     stream the private payment screenshot
 PATCH /api/v1/admin/orders/:id/refund                         { action: request | complete, reason?, reference? }
 POST  /api/v1/admin/orders/:id/shipment/ncm                   book the parcel with Nepal Can Move (see below)
+POST  /api/v1/admin/orders/:id/shipment/ncm/sync              refresh its courier status
 ```
 
 ### POS sales log (read-only)
@@ -248,6 +249,7 @@ app.use("/api/v1/admin", adminRouter);
 ## Catalogue helpers and bulk import
 
 - **Slugs:** `POST /admin/categories` and `POST /admin/products` accept a missing `slug`; it is generated from the name (lowercase, hyphens) with a number added when taken.
+- **Same product name in different categories** is allowed. When a product's slug (sent or generated) is taken, `POST /admin/products` uses the slug plus the category slug (`classic-tee-kids`), then adds a number. The bulk import identifies a product by name **and** category, and gives it the same kind of slug; a photo folder for a shared name is named `Product name (Category)`.
 - **Variants:** `sku` may be omitted and is then built from product, colour and size (`PROJECT-REQUIEM-ZIPUP-GRY-M`). Sizes are stored in capitals and colours in Title Case; common spellings map to one value (`Medium` -> `M`, `Gray` -> `Grey`). A second variant with the same colour and size on a product is refused with `409 VARIANT_ALREADY_EXISTS`.
 - **Photos by colour:** `POST /admin/products/:id/images` accepts a `color` form field (must be a colour the product has) and `skipExisting=true` (skips files already imported for that colour, by file name). `PATCH /admin/products/:id/images/:imageId` with `{ "color": "Grey" | null }` relabels a photo. The public product response adds `media: [{ url, color }]`; `color: null` means a general photo.
 - **Rename a colour:** `PATCH /admin/products/:id/colors` with `{ "from": "Gery", "to": "Grey" }` moves that product's variants and photos together.
@@ -309,4 +311,17 @@ GET   /api/v1/admin/membership-tiers/:id/history  versions and audit trail
 POST /api/v1/admin/orders/:id/shipment/ncm
 ```
 
-Body (all optional): `pickupBranch`, `destinationBranch`, `deliveryType` (`Door2Door`, `Branch2Door`, `Branch2Branch`, `Door2Branch`), `packageDescription`, `weightGrams`, `collectionAmount`. Defaults come from the order: the destination is the order's `shippingBranch` and the delivery type is the one the customer picked at checkout (`shippingDeliveryType`, home delivery or branch collection). For COD orders the collection amount is always the order's `codCollectionAmount`. Requires `NCM_API_TOKEN`. Status updates arrive at `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` and are stored in `shipment_events`.
+Body (all optional): `pickupBranch`, `destinationBranch`, `deliveryType` (`Door2Door`, `Branch2Door`, `Branch2Branch`, `Door2Branch`), `packageDescription`, `weightGrams`, `collectionAmount`. Defaults come from the order: the destination is the order's `shippingBranch` and the delivery type is the one the customer picked at checkout (`shippingDeliveryType`, home delivery or branch collection). For COD orders the collection amount is always the order's `codCollectionAmount`. Requires `NCM_API_TOKEN`. The order must be `packed`, or `shipped` without a booking (marked by hand). NCM's vendor reference is the last part of the order number (`86CC97D9F1`), because NCM rejects longer ones. An order has one shipment row: a `failed` booking can be retried with the same call, and the reason is in `bookingError`.
+
+```
+POST /api/v1/admin/orders/:id/shipment/ncm/sync        read the parcel's status from NCM now
+```
+
+NCM calls `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` on status changes. The webhook only triggers a check: the backend then reads the parcel's full history from NCM, because NCM reports "Delivered" both for a delivery and for a return that reached the store. Parcels still travelling are also checked every 30 minutes, since NCM does not retry failed webhooks. `shipment_events` mirrors NCM's history. Outcomes:
+
+| NCM history | Order |
+|---|---|
+| `Delivered` after a delivery attempt | `delivered`, customer emailed |
+| `Returned to Warehouse` | no change: a failed attempt, NCM tries again |
+| `Sent to Vendor` / `RETURN <branch>`, then `Delivered` | `cancelled`, stock restored, COD refund allowed |
+| `Cancelled` | back to `packed`; can be booked again or refunded |

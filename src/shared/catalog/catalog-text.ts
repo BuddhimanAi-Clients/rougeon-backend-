@@ -97,8 +97,9 @@ export function buildSku(productName: string, colour: string, size: string) {
 }
 
 /** Returns `base`, or `base-2`, `base-3`... — the first one not taken. */
-export function firstFree(base: string, taken: (candidate: string) => boolean) {
+export function firstFree(base: string, taken: (candidate: string) => boolean, alternates: string[] = []) {
   if (!taken(base)) return base;
+  for (const candidate of alternates) if (candidate && !taken(candidate)) return candidate;
   for (let index = 2; index < 10_000; index += 1) {
     const candidate = `${base}-${index}`;
     if (!taken(candidate)) return candidate;

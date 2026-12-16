@@ -39,6 +39,7 @@ export type ExistingCatalog = {
     id: string;
     name: string;
     slug: string;
+    categoryId: string;
     variants: Array<{ id: string; sku: string; size: string; color: string }>;
     media: Array<{ color: string | null; sourceName: string | null }>;
   }>;
@@ -142,7 +143,12 @@ export function planImport(
   const confirmedNew = new Set(confirmedNewInput.map((value) => value.toLowerCase()));
 
   const existingCategoryByKey = new Map(existing.categories.map((category) => [nameKey(category.name), category]));
-  const existingProductByKey = new Map(existing.products.map((product) => [nameKey(product.name), product]));
+  // A product is its name within its category: the same name may be used in
+  // another category for a different product.
+  const productKey = (name: string, categoryName: string) => `${nameKey(name)}|${nameKey(categoryName)}`;
+  const categoryNameById = new Map(existing.categories.map((category) => [category.id, category.name]));
+  const existingProductByKey = new Map(existing.products.map((product) => [productKey(product.name, categoryNameById.get(product.categoryId) ?? ''), product]));
+  const existingProductById = new Map(existing.products.map((product) => [product.id, product]));
   const takenCategorySlugs = new Set(existing.categories.map((category) => category.slug));
   const takenProductSlugs = new Set(existing.products.map((product) => product.slug));
   const takenSkus = new Set(existing.skus.map((sku) => sku.toUpperCase()));
@@ -236,7 +242,7 @@ export function planImport(
 
   const groups = new Map<string, CleanRow[]>();
   for (const row of clean) {
-    const key = nameKey(row.productName);
+    const key = productKey(row.productName, row.category);
     const group = groups.get(key);
     if (group) group.push(row); else groups.set(key, [row]);
   }
@@ -245,11 +251,7 @@ export function planImport(
   const fileSkus = new Set<string>();
   for (const rows of groups.values()) {
     const first = rows[0]!;
-    const found = existingProductByKey.get(nameKey(first.productName));
-    const mixedCategory = rows.find((row) => nameKey(row.category) !== nameKey(first.category));
-    if (mixedCategory) {
-      errors.push({ row: mixedCategory.row, field: 'Category', message: `"${first.productName}" is listed under "${first.category}" on row ${first.row} and "${mixedCategory.category}" here. A product can be in one category only.` });
-    }
+    const found = existingProductByKey.get(productKey(first.productName, first.category));
     if (first.parentCategory && nameKey(first.parentCategory) === nameKey(first.category)) {
       errors.push({ row: first.row, field: 'Parent category', message: 'A category cannot be its own parent' });
     } else if (first.parentCategory) {
@@ -265,7 +267,7 @@ export function planImport(
     if (!found) {
       const base = slugify(first.productName);
       if (!base) errors.push({ row: first.row, field: 'Product name', message: `"${first.productName}" needs letters or numbers so a web address can be created` });
-      else { slug = firstFree(base, (candidate) => takenProductSlugs.has(candidate)); takenProductSlugs.add(slug); }
+      else { slug = firstFree(base, (candidate) => takenProductSlugs.has(candidate), [`${base}-${category.slug}`]); takenProductSlugs.add(slug); }
     }
 
     const existingVariantByKey = new Map((found?.variants ?? []).map((variant) => [`${nameKey(variant.color)}|${nameKey(variant.size)}`, variant]));
@@ -308,8 +310,16 @@ export function planImport(
     });
   }
 
-  // Photos: the folder is the product, the sub-folder is the colour.
-  const productByKey = new Map(products.map((product) => [nameKey(product.name), product]));
+  // Photos: the folder is the product, the sub-folder is the colour. When a
+  // name is used in more than one category, the folder names the category
+  // too: "Classic Tee (Kids)".
+  const productByKey = new Map(products.map((product) => [productKey(product.name, product.categoryName), product]));
+  const productsByName = new Map<string, PlannedProduct[]>();
+  for (const product of products) {
+    const list = productsByName.get(nameKey(product.name));
+    if (list) list.push(product); else productsByName.set(nameKey(product.name), [product]);
+  }
+  const sharedNameHint = (name: string, list: PlannedProduct[]) => `"${name}" is in ${list.length} categories (${list.map((item) => item.categoryName).join(', ')}). Name its photo folder with the category, for example "${list[0]!.name} (${list[0]!.categoryName})".`;
   let notAttached = 0;
   const reported = new Set<string>();
   const once = (key: string, issue: ImportIssue) => { if (!reported.has(key)) { reported.add(key); warnings.push(issue); } };
@@ -324,10 +334,26 @@ export function planImport(
       continue;
     }
     const folder = normalizeName(photo.product);
-    let product = productByKey.get(nameKey(folder));
+    const sameName = productsByName.get(nameKey(folder)) ?? [];
+    let product = sameName.length === 1 ? sameName[0] : undefined;
+    if (!product) {
+      const named = /^(.*\S)\s*\(([^()]+)\)$/.exec(folder);
+      if (named) product = productByKey.get(productKey(named[1]!, named[2]!));
+    }
+    if (!product && sameName.length > 1) {
+      notAttached += 1;
+      once(`folder:${folder}`, { row: null, field: 'Photos', message: `Photos in folder "${folder}" will not be attached: ${sharedNameHint(folder, sameName)}` });
+      continue;
+    }
     if (!product) {
       const near = nearMatch(folder, products.map((item) => item.name));
-      product = near ? productByKey.get(nameKey(near)) : undefined;
+      const nearList = near ? productsByName.get(nameKey(near)) ?? [] : [];
+      if (nearList.length > 1) {
+        notAttached += 1;
+        once(`folder:${folder}`, { row: null, field: 'Photos', message: `Photos in folder "${folder}" will not be attached: ${sharedNameHint(nearList[0]!.name, nearList)}` });
+        continue;
+      }
+      product = nearList[0];
       if (product) once(`folder:${folder}`, { row: null, field: 'Photos', message: `Photo folder "${folder}" was matched to the product "${product.name}"` });
     }
     if (!product) {
@@ -350,13 +376,13 @@ export function planImport(
       if (!exact) once(`colour:${product.name}:${wanted}`, { row: null, field: 'Photos', message: `Photo folder "${rawColour}" of "${product.name}" was matched to the colour ${near}` });
       colour = near;
     }
-    const stored = existingProductByKey.get(nameKey(product.name));
+    const stored = product.existingId ? existingProductById.get(product.existingId) : undefined;
     const alreadyImported = Boolean(stored?.media.some((image) => (image.color ?? null) === colour && image.sourceName === photo.file));
     product.photos.push({ path: photo.path, colour, file: photo.file, alreadyImported });
   }
 
   for (const product of products) {
-    const stored = existingProductByKey.get(nameKey(product.name));
+    const stored = product.existingId ? existingProductById.get(product.existingId) : undefined;
     const fresh = product.photos.filter((photo) => !photo.alreadyImported).length;
     const total = (stored?.media.length ?? 0) + fresh;
     if (total > MAX_PRODUCT_PHOTOS) {

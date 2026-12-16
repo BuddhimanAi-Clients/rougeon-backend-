@@ -1,4 +1,4 @@
-import { Prisma, ShipmentBookingStatus } from '@prisma/client';
+import { OrderStatus, Prisma, ShipmentBookingStatus } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
 
 export function runTransaction<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) { return prisma.$transaction(operation); }
@@ -11,30 +11,51 @@ export function orderForBooking(tx: Prisma.TransactionClient, id: string) {
   return tx.order.findUnique({ where: { id }, include: { shipment: true } });
 }
 
-export function createPendingShipment(tx: Prisma.TransactionClient, data: Prisma.ShipmentUncheckedCreateInput) {
-  return tx.shipment.create({ data });
+/** An order keeps one shipment row, so a retry reuses the failed one. */
+export function savePendingShipment(tx: Prisma.TransactionClient, orderId: string, data: Omit<Prisma.ShipmentUncheckedCreateInput, 'orderId'>) {
+  const pending = { ...data, bookingStatus: ShipmentBookingStatus.pending, bookingError: null, carrierOrderId: null, carrierStatus: null, carrierStatusAt: null };
+  return tx.shipment.upsert({ where: { orderId }, create: { ...pending, orderId }, update: pending });
 }
 
 export function failShipment(id: string, bookingError: string) {
   return prisma.shipment.update({ where: { id }, data: { bookingStatus: ShipmentBookingStatus.failed, bookingError } });
 }
 
-export function completeBooking(id: string, carrierOrderId: string) {
-  return prisma.shipment.update({ where: { id }, data: { bookingStatus: ShipmentBookingStatus.booked, carrierOrderId, bookingError: null } });
-}
-
-export function completeBookingInTransaction(tx: Prisma.TransactionClient, id: string, carrierOrderId: string) {
+export function completeBooking(tx: Prisma.TransactionClient, id: string, carrierOrderId: string) {
   return tx.shipment.update({ where: { id }, data: { bookingStatus: ShipmentBookingStatus.booked, carrierOrderId, bookingError: null } });
 }
 
 export function findByCarrierOrderId(carrierOrderId: string) {
-  return prisma.shipment.findUnique({ where: { carrierOrderId }, include: { order: { include: { user: true, customerProfile: true, items: true } } } });
+  return prisma.shipment.findUnique({ where: { carrierOrderId }, select: { id: true, orderId: true } });
+}
+
+export function findByOrderId(orderId: string) {
+  return prisma.shipment.findUnique({ where: { orderId } });
+}
+
+/** Parcels still travelling, least recently checked first. */
+export function findShipmentsInTransit(take: number) {
+  return prisma.shipment.findMany({
+    where: { bookingStatus: ShipmentBookingStatus.booked, carrierOrderId: { not: null }, order: { status: OrderStatus.shipped } },
+    select: { orderId: true },
+    orderBy: { updatedAt: 'asc' },
+    take,
+  });
+}
+
+export function shipmentWithOrder(tx: Prisma.TransactionClient, orderId: string) {
+  return tx.shipment.findUnique({ where: { orderId }, include: { order: { include: { user: true, customerProfile: true, items: true } } } });
 }
 
 export function addEvent(data: Prisma.ShipmentEventUncheckedCreateInput) {
   return prisma.shipmentEvent.create({ data });
 }
 
-export function updateCarrierStatus(shipmentId: string, status: string, occurredAt: Date | null) {
-  return prisma.shipment.update({ where: { id: shipmentId }, data: { carrierStatus: status, carrierStatusAt: occurredAt ?? new Date() } });
+export async function replaceEvents(tx: Prisma.TransactionClient, shipmentId: string, events: Prisma.ShipmentEventCreateManyInput[]) {
+  await tx.shipmentEvent.deleteMany({ where: { shipmentId } });
+  await tx.shipmentEvent.createMany({ data: events });
+}
+
+export function updateShipment(tx: Prisma.TransactionClient, id: string, data: Prisma.ShipmentUpdateInput) {
+  return tx.shipment.update({ where: { id }, data });
 }

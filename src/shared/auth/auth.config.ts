@@ -118,7 +118,8 @@ export const auth = betterAuth({
   },
   // On in production (Better Auth's default). Tighter limits for the routes
   // that guess passwords or send email. Kept in memory: one API instance.
-  // Behind a proxy, set TRUST_PROXY=true or every visitor shares one limit.
+  // The visitor's IP comes from X-Forwarded-For, which the proxy must set to a
+  // single address; otherwise every visitor shares one limit.
   rateLimit: {
     window: 60,
     max: 100,

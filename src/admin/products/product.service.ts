@@ -3,21 +3,31 @@ import { paginatedResult } from '../../shared/http/pagination.js';
 import type { CreateProductBody, ListProductsQuery, UpdateProductBody } from './product.schemas.js';
 import * as productRepository from './product.repository.js';
 import { generateSlug } from '../../shared/catalog/catalog-db.js';
-import { STANDARD_SIZES, nameKey, normalizeColour } from '../../shared/catalog/catalog-text.js';
+import { STANDARD_SIZES, nameKey, normalizeColour, slugify } from '../../shared/catalog/catalog-text.js';
 import { createObjectKey, deleteObject, inspectImage, publicMediaUrl, uploadImage } from '../../shared/media/media.service.js';
 
 const MAX_PRODUCT_IMAGES = 20;
 const MAX_PRODUCT_IMAGE_BYTES = 8 * 1024 * 1024;
 
 async function requireCategory(categoryId: string) {
-  if (!(await productRepository.findCategory(categoryId))) {
+  const category = await productRepository.findCategory(categoryId);
+  if (!category) {
     throw new AppError(404, 'CATEGORY_NOT_FOUND', 'Category was not found');
   }
+  return category;
 }
 
+// Products in different categories may share a name. The first keeps the
+// plain slug; the next gets its category added (classic-tee-kids), then a
+// number. A slug typed in the form is treated the same way when taken.
 export async function createProduct(input: CreateProductBody) {
-  await requireCategory(input.categoryId);
-  const slug = input.slug ?? await generateSlug(input.name, async (candidate) => Boolean(await productRepository.slugExists(candidate)));
+  const category = await requireCategory(input.categoryId);
+  const base = input.slug ?? input.name;
+  const slug = await generateSlug(
+    base,
+    async (candidate) => Boolean(await productRepository.slugExists(candidate)),
+    [`${slugify(base)}-${category.slug}`],
+  );
   return productRepository.createProduct({ ...input, slug });
 }
 

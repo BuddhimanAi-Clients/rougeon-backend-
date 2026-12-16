@@ -2,6 +2,7 @@ import { app } from './app.js';
 import { prisma } from './configs/database.config.js';
 import { envVariables } from './configs/env.config.js';
 import { logger } from './configs/logger.config.js';
+import { startShipmentSync } from './shared/shipping/shipping.service.js';
 
 async function startServer() {
   await prisma.$connect();
@@ -13,6 +14,8 @@ async function startServer() {
     });
   });
 
+  const stopShipmentSync = startShipmentSync();
+
   let isShuttingDown = false;
 
   const shutdown = (signal: NodeJS.Signals) => {
@@ -22,6 +25,7 @@ async function startServer() {
 
     isShuttingDown = true;
     logger.info('Server shutdown started', { signal });
+    stopShipmentSync();
 
     server.close((closeError) => {
       void prisma.$disconnect().finally(() => {
