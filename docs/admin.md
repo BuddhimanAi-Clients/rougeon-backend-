@@ -361,5 +361,9 @@ sign-in photo, video stills, link preview). Slots are listed in
 * `PUT /api/v1/admin/site-images/:slot` — multipart `image` (JPEG, PNG or WebP, up to 8 MB)
 * `DELETE /api/v1/admin/site-images/:slot` — back to the built-in photo
 
+## Seasonal theme
+
+* `GET /api/v1/admin/site-theme` — `{ theme }`, `null` when none is on
+* `PUT /api/v1/admin/site-theme` — `{ "theme": "winter" | "christmas" | "dashain" | "tihar" | "holi" | "new-year" | null }`
 The same routes replace the storefront videos: slots `home-hero-video`,
 `home-film-preview-video` and `home-film-video` accept MP4 or WebM up to 50 MB.
