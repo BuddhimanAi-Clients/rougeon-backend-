@@ -729,3 +729,9 @@ PUT  /api/v1/customers/me                  update name, phone and birthday (AD o
 ```
 
 Requires a signed-in customer. The profile is the same `customer_profiles` row the POS uses, so purchases in store and online count toward one membership.
+
+## Website photos
+
+`GET /api/v1/site-images` (public) returns `{ data: { [slot]: url } }` for the
+photos an Admin has replaced. The storefront shows its built-in photo for any
+slot that is missing.

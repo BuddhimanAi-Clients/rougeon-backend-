@@ -350,3 +350,13 @@ NCM calls `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` on status
 | `Cancelled`, in the history or on NCM's order details | back to `packed`; can be booked again or refunded |
 
 NCM can cancel a parcel without adding it to the history, so each check also reads the order details (`GET /api/v1/order`). If NCM's API says nothing at all, an Admin uses `release` after checking the NCM portal. It changes only our side and cancels nothing at NCM.
+
+## Website photos
+
+The storefront's fixed photos (lookbook, story, Instagram grid, sale banners,
+sign-in photo, video stills, link preview). Slots are listed in
+`src/shared/site-images/site-image.service.ts`.
+
+* `GET /api/v1/admin/site-images` — replaced photos as `{ slot: url }`
+* `PUT /api/v1/admin/site-images/:slot` — multipart `image` (JPEG, PNG or WebP, up to 8 MB)
+* `DELETE /api/v1/admin/site-images/:slot` — back to the built-in photo

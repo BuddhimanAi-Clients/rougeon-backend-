@@ -823,3 +823,14 @@ model EmailOutbox {
   @@index([status, availableAt])
   @@map("email_outbox")
 }
+
+// A photo an Admin has put in place of one of the storefront's built-in photos.
+// No row for a slot means the storefront shows its built-in photo.
+model SiteImage {
+  slot      String   @id
+  url       String
+  objectKey String   @unique
+  updatedAt DateTime @updatedAt
+
+  @@map("site_images")
+}
