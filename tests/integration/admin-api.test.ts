@@ -107,6 +107,13 @@ test('complete Admin API contract', async (context) => {
     assert.equal((await api(path, { method: 'DELETE', cookie: admin.cookie })).status, 200);
     assert.equal((await api(path, { method: 'DELETE', cookie: admin.cookie })).status, 200);
     assert.deepEqual((await api('/api/v1/site-images')).body, { data: {} });
+
+    // Video slots only take real videos, whatever the file claims to be.
+    const form = new FormData();
+    form.append('image', new Blob([Buffer.from('not a video')], { type: 'video/mp4' }), 'clip.mp4');
+    const fake = await fetch(`${baseUrl}/api/v1/admin/site-images/home-hero-video`, { method: 'PUT', headers: { Origin: 'http://localhost:5173', Cookie: admin.cookie }, body: form });
+    assert.equal(fake.status, 400);
+    assert.equal(((await fake.json()) as { error: { code: string } }).error.code, 'UNSUPPORTED_VIDEO_TYPE');
   });
 
   await context.test('authorization boundary', async () => {
