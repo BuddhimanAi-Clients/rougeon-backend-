@@ -105,6 +105,13 @@ the `postgres` service on port `5432`.
 - Admin boundary: `/api/v1/admin/*` (`admin` only)
 - POS boundary: `/api/v1/pos/*` (`cashier` or `admin`)
 
+In production, Better Auth rate-limits auth routes in memory: sign-in 5 per
+minute, sign-up 10 per hour, password-reset and verification emails 5 per 15
+minutes (per IP and route). It reads the visitor's IP from `X-Forwarded-For`,
+which the proxy must set to a single address; otherwise every visitor shares one
+limit. The separate email limiter uses Express's IP and needs `TRUST_PROXY=true`
+behind a proxy.
+
 Email verification and password-reset delivery use Resend when its environment
 variables are configured. Local development defaults to console-only email; set
 `EMAIL_DELIVERY_MODE=resend` alongside Resend and Redis credentials to deliberately
@@ -222,7 +229,9 @@ All POS routes require an authenticated `cashier` or `admin` session:
 Sales accept `paymentMethod` `cash`, `qr` or `split` (part cash, part QR) and an
 optional member (`customerProfileId`) for tier discounts.
 
-Authenticated cashier/admin requests to `GET /api/v1/products` receive exact
-variant `stockQty`; public and customer responses expose only `available`.
+`GET /api/v1/products` returns each variant's `available` flag and exact
+`stockQty` to everyone; the storefront uses the count only to stop customers
+choosing more than is in stock. Checkout and inventory changes still enforce
+stock on the server.
 Offline sync uses current database prices and requires a stable `clientSaleId`
 plus the original `occurredAt` timestamp for each queued sale.

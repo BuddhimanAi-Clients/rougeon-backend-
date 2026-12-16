@@ -116,6 +116,22 @@ export const auth = betterAuth({
       },
     },
   },
+  // On in production (Better Auth's default). Tighter limits for the routes
+  // that guess passwords or send email. Kept in memory: one API instance.
+  // The visitor's IP comes from X-Forwarded-For, which the proxy must set to a
+  // single address; otherwise every visitor shares one limit.
+  rateLimit: {
+    window: 60,
+    max: 100,
+    customRules: {
+      '/sign-in/email': { window: 60, max: 5 },
+      '/sign-up/email': { window: 3600, max: 10 },
+      '/request-password-reset': { window: 900, max: 5 },
+      '/reset-password': { window: 900, max: 10 },
+      '/send-verification-email': { window: 900, max: 5 },
+      '/change-password': { window: 900, max: 10 },
+    },
+  },
   advanced: {
     useSecureCookies: envVariables.NODE_ENV === 'production',
   },
