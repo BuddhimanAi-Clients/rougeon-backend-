@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { fileTypeFromBuffer } from 'file-type';
 import { envVariables } from '../../configs/env.config.js';
 import { AppError } from '../errors/app-error.js';
+import { VARIANT_WIDTHS, enqueue, isOptimisable, renderVariant, variantKey } from './image-variants.js';
 
 const allowedImageTypes = new Map([
   ['image/jpeg', 'jpg'],
@@ -107,19 +108,53 @@ export function publicMediaUrl(objectKey: string) {
   return `${publicBaseUrl.replace(/\/$/, '')}/${objectKey.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-export async function uploadImage(objectKey: string, image: InspectedImage | InspectedVideo) {
+async function putPublicObject(objectKey: string, body: Buffer, contentType: string) {
   const config = requireR2();
+  await r2Client().send(new PutObjectCommand({
+    Bucket: config.bucket,
+    Key: objectKey,
+    Body: body,
+    ContentType: contentType,
+    CacheControl: 'public, max-age=31536000, immutable',
+  }));
+}
+
+async function createVariants(objectKey: string, original: Buffer) {
+  // Smallest last: its presence means the whole set is there.
+  for (const width of VARIANT_WIDTHS) {
+    await putPublicObject(variantKey(objectKey, width), await renderVariant(original, width), 'image/webp');
+  }
+}
+
+export async function uploadImage(objectKey: string, image: InspectedImage | InspectedVideo) {
+  requireR2();
   try {
-    await r2Client().send(new PutObjectCommand({
-      Bucket: config.bucket,
-      Key: objectKey,
-      Body: image.buffer,
-      ContentType: image.mimeType,
-      CacheControl: 'public, max-age=31536000, immutable',
-    }));
+    await putPublicObject(objectKey, image.buffer, image.mimeType);
   } catch {
     throw new AppError(502, 'MEDIA_UPLOAD_FAILED', 'The file could not be uploaded. Please try again.');
   }
+  // In the background: the Admin should not wait for the smaller copies.
+  if (isOptimisable(objectKey)) void enqueue(objectKey, () => createVariants(objectKey, image.buffer));
+}
+
+/** Makes the smaller copies of an already stored photo if they are missing. Returns true if it made them. */
+export async function ensureVariants(objectKey: string) {
+  if (!isOptimisable(objectKey)) return false;
+  let made = false;
+  await enqueue(objectKey, async () => {
+    const config = requireR2();
+    try {
+      await r2Client().send(new HeadObjectCommand({ Bucket: config.bucket, Key: variantKey(objectKey, VARIANT_WIDTHS.at(-1)!) }));
+      return;
+    } catch (error) {
+      if ((error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode !== 404) throw error;
+    }
+    const result = await r2Client().send(new GetObjectCommand({ Bucket: config.bucket, Key: objectKey }));
+    if (!result.Body) throw new Error('Object body missing');
+    await createVariants(objectKey, Buffer.from(await result.Body.transformToByteArray()));
+    made = true;
+  });
+  return made;
 }
 
 export async function deleteObject(objectKey: string) {
@@ -128,6 +163,13 @@ export async function deleteObject(objectKey: string) {
     await r2Client().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: objectKey }));
   } catch {
     throw new AppError(502, 'MEDIA_DELETE_FAILED', 'The previous image could not be removed');
+  }
+  if (isOptimisable(objectKey)) {
+    void enqueue(objectKey, async () => {
+      for (const width of VARIANT_WIDTHS) {
+        await r2Client().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: variantKey(objectKey, width) }));
+      }
+    });
   }
 }
 

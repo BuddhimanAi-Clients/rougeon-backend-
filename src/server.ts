@@ -3,6 +3,7 @@ import { prisma } from './configs/database.config.js';
 import { envVariables } from './configs/env.config.js';
 import { logger } from './configs/logger.config.js';
 import { startShipmentSync } from './shared/shipping/shipping.service.js';
+import { startVariantBackfill } from './shared/media/variant-backfill.js';
 
 async function startServer() {
   await prisma.$connect();
@@ -15,6 +16,7 @@ async function startServer() {
   });
 
   const stopShipmentSync = startShipmentSync();
+  const stopVariantBackfill = startVariantBackfill();
 
   let isShuttingDown = false;
 
@@ -26,6 +28,7 @@ async function startServer() {
     isShuttingDown = true;
     logger.info('Server shutdown started', { signal });
     stopShipmentSync();
+    stopVariantBackfill();
 
     server.close((closeError) => {
       void prisma.$disconnect().finally(() => {

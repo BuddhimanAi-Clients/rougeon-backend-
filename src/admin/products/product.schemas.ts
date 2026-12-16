@@ -34,6 +34,7 @@ export const listProductsQuerySchema = z.object({
   categoryId: productFields.categoryId.optional(),
   status: productFields.status.optional(),
   search: z.string().trim().min(1).max(180).optional(),
+  photos: z.enum(['missing']).optional(),
 });
 
 export type ProductIdParams = z.infer<typeof productIdParamsSchema>;

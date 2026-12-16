@@ -91,6 +91,11 @@ test('complete Admin API contract', async (context) => {
 
   await context.test('website photos: public read, admin-only changes, reset to the original', async () => {
     await prisma.siteImage.deleteMany();
+    const startVideo = (slot: string, size: number, cookie?: string) => api(`/api/v1/admin/site-images/${slot}/video-uploads`, { method: 'POST', body: { size }, ...(cookie ? { cookie } : {}) });
+    assert.equal((await startVideo('home-hero-video', 10)).status, 401);
+    assert.equal((await startVideo('home-story', 10, admin.cookie)).status, 404);
+    assert.equal((await startVideo('home-hero-video', 600 * 1024 * 1024, admin.cookie)).status, 400);
+    assert.equal((await api('/api/v1/admin/site-images/video-uploads/nope', { cookie: admin.cookie })).status, 404);
     assert.deepEqual((await api('/api/v1/site-images')).body, { data: {} });
     await prisma.siteImage.create({ data: { slot: 'home-story', url: 'https://cdn.example.com/story.jpg', objectKey: 'site/home-story/test.jpg' } });
     assert.deepEqual((await api('/api/v1/site-images')).body, { data: { 'home-story': 'https://cdn.example.com/story.jpg' } });

@@ -1,6 +1,7 @@
 import { prisma } from '../../configs/database.config.js';
 import { AppError } from '../errors/app-error.js';
 import { createObjectKey, deleteObject, inspectImage, inspectVideo, publicMediaUrl, uploadImage } from '../media/media.service.js';
+import type { InspectedImage, InspectedVideo } from '../media/media.service.js';
 
 /** Every place on the storefront whose photo an Admin can replace. */
 export const SITE_IMAGE_SLOTS = [
@@ -49,7 +50,11 @@ export async function getSiteImages() {
 export async function setSiteImage(rawSlot: unknown, file: Express.Multer.File | undefined) {
   const slot = requireSlot(rawSlot);
   if (!file) throw new AppError(400, 'IMAGE_REQUIRED', 'Select a file');
-  const image = isVideoSlot(slot) ? await inspectVideo(file, MAX_SITE_VIDEO_BYTES) : await inspectImage(file, MAX_SITE_IMAGE_BYTES);
+  return publishSiteMedia(slot, isVideoSlot(slot) ? await inspectVideo(file, MAX_SITE_VIDEO_BYTES) : await inspectImage(file, MAX_SITE_IMAGE_BYTES));
+}
+
+/** Stores an already checked photo or video and makes it the one the Website shows. */
+export async function publishSiteMedia(slot: string, image: InspectedImage | InspectedVideo) {
   const previous = await prisma.siteImage.findUnique({ where: { slot } });
   const objectKey = createObjectKey(`site/${slot}`, image.extension);
   await uploadImage(objectKey, image);
