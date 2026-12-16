@@ -735,3 +735,7 @@ Requires a signed-in customer. The profile is the same `customer_profiles` row t
 `GET /api/v1/site-images` (public) returns `{ data: { [slot]: url } }` for the
 photos an Admin has replaced. The storefront shows its built-in photo for any
 slot that is missing.
+
+## Seasonal theme
+
+`GET /api/v1/site-theme` (public) returns `{ data: { theme } }`; `null` means no theme.

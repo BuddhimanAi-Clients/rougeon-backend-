@@ -109,6 +109,21 @@ test('complete Admin API contract', async (context) => {
     assert.deepEqual((await api('/api/v1/site-images')).body, { data: {} });
   });
 
+  await context.test('seasonal theme: public read, admin-only switch on and off', async () => {
+    await prisma.siteSetting.deleteMany();
+    assert.deepEqual((await api('/api/v1/site-theme')).body, { data: { theme: null } });
+    const path = '/api/v1/admin/site-theme';
+    const on = { method: 'PUT', body: { theme: 'christmas' } };
+    assert.equal((await api(path, on)).status, 401);
+    assert.equal((await api(path, { ...on, cookie: customer.cookie })).status, 403);
+    assert.equal((await api(path, { ...on, cookie: cashier.cookie })).status, 403);
+    assert.equal((await api(path, { method: 'PUT', body: { theme: 'halloween-party' }, cookie: admin.cookie })).status, 400);
+    assert.equal((await api(path, { ...on, cookie: admin.cookie })).status, 200);
+    assert.deepEqual((await api('/api/v1/site-theme')).body, { data: { theme: 'christmas' } });
+    assert.equal((await api(path, { method: 'PUT', body: { theme: null }, cookie: admin.cookie })).status, 200);
+    assert.deepEqual((await api('/api/v1/site-theme')).body, { data: { theme: null } });
+  });
+
   await context.test('authorization boundary', async () => {
     assert.equal((await api('/api/v1/admin/categories')).status, 401);
     assert.equal((await api('/api/v1/admin/categories', { cookie: customer.cookie })).status, 403);

@@ -360,3 +360,8 @@ sign-in photo, video stills, link preview). Slots are listed in
 * `GET /api/v1/admin/site-images` — replaced photos as `{ slot: url }`
 * `PUT /api/v1/admin/site-images/:slot` — multipart `image` (JPEG, PNG or WebP, up to 8 MB)
 * `DELETE /api/v1/admin/site-images/:slot` — back to the built-in photo
+
+## Seasonal theme
+
+* `GET /api/v1/admin/site-theme` — `{ theme }`, `null` when none is on
+* `PUT /api/v1/admin/site-theme` — `{ "theme": "winter" | "christmas" | "dashain" | "tihar" | "holi" | "new-year" | null }`

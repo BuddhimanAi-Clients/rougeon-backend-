@@ -834,3 +834,12 @@ model SiteImage {
 
   @@map("site_images")
 }
+
+// A storefront-wide setting an Admin controls. No row means the default.
+model SiteSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
+
+  @@map("site_settings")
+}

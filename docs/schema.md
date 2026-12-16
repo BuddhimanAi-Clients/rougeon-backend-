@@ -528,3 +528,8 @@ Durable queue for transactional email. Each email is written here first; Redis/B
 A photo an Admin has put in place of one of the storefront's built-in photos.
 `slot` (primary key, one of `SITE_IMAGE_SLOTS`), `url`, `objectKey` (R2 key),
 `updatedAt`. No row for a slot means the storefront shows its built-in photo.
+
+## SiteSetting (`site_settings`)
+
+Storefront-wide settings an Admin controls, as `key` / `value`. The only key
+today is `theme` (the seasonal look). No row means the default: no theme.
