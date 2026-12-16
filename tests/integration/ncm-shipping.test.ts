@@ -5,7 +5,7 @@ import { OrderPaymentStatus, OrderStatus, ProductStatus, WebPaymentMethod } from
 import { app } from '../../src/app.js';
 import { prisma } from '../../src/configs/database.config.js';
 import { refundCodOrder } from '../../src/admin/orders/orders-admin.service.js';
-import { bookNcmShipment, refreshNcmShipment, syncShipmentsInTransit } from '../../src/shared/shipping/shipping.service.js';
+import { bookNcmShipment, refreshNcmShipment, releaseNcmShipment, syncShipmentsInTransit } from '../../src/shared/shipping/shipping.service.js';
 
 const SECRET = process.env.NCM_WEBHOOK_SECRET!;
 const realFetch = globalThis.fetch;
@@ -16,6 +16,7 @@ let baseUrl: string;
 let sequence = 0;
 let createAnswer: () => Response | Promise<Response>;
 let history: string[] | null;
+let details: () => Response;
 let bookings: Array<Record<string, unknown>>;
 
 async function clean() {
@@ -31,6 +32,7 @@ before(async () => {
       bookings.push(JSON.parse(String(init?.body)));
       return createAnswer();
     }
+    if (url.pathname === '/api/v1/order') return details();
     if (!history) return Response.json({ detail: 'Server Error' }, { status: 500 });
     const rows = history.map((status, index) => ({ status, added_time: new Date(Date.UTC(2026, 8, 10, index)).toISOString() }));
     return Response.json(rows.reverse());
@@ -45,6 +47,7 @@ beforeEach(async () => {
   await clean();
   bookings = [];
   history = ['Pickup Order Created'];
+  details = () => Response.json({ last_delivery_status: 'Pickup Order Created', payment_status: 'Pending' });
   createAnswer = () => Response.json({ Message: 'Order Successfully Created', orderid: 7000 + sequence });
 });
 
@@ -188,6 +191,33 @@ test('a parcel cancelled at NCM goes back to packed and can be booked again', as
   createAnswer = () => Response.json({ orderid: 8002 });
   await bookNcmShipment(id, {});
   assert.equal((await stateOf(id)).shipment?.carrierOrderId, '8002');
+});
+
+test('a cancellation missing from the history is found on the order itself', async () => {
+  const { id, variantId } = await packedOrder();
+  await bookNcmShipment(id, {});
+  details = () => Response.json({ detail: 'Server Error' }, { status: 500 });
+  await refreshNcmShipment(id);
+  assert.equal((await stateOf(id)).status, 'shipped');
+  details = () => Response.json({ last_delivery_status: 'Cancelled', payment_status: 'Pending' });
+  await syncShipmentsInTransit();
+  const order = await stateOf(id);
+  assert.equal(order.status, 'packed');
+  assert.equal(order.shipment?.carrierStatus, 'Cancelled');
+  assert.equal(order.shipment?.carrierOrderId, null);
+  assert.equal(await stockOf(variantId), 3);
+});
+
+test('an admin can release a parcel that NCM cancelled without saying so', async () => {
+  const { id } = await packedOrder();
+  await assert.rejects(releaseNcmShipment(id), { code: 'SHIPMENT_NOT_BOOKED' });
+  await bookNcmShipment(id, {});
+  await releaseNcmShipment(id);
+  assert.equal((await stateOf(id)).status, 'packed');
+  await bookNcmShipment(id, {});
+  history = DELIVERED;
+  await refreshNcmShipment(id);
+  await assert.rejects(releaseNcmShipment(id), { code: 'ORDER_NOT_SHIPPED' });
 });
 
 test('webhooks need the secret, ignore tests and trust NCM history over "Delivered"', async () => {

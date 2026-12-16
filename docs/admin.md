@@ -334,6 +334,7 @@ Body (all optional): `pickupBranch`, `destinationBranch`, `deliveryType` (`Door2
 
 ```
 POST /api/v1/admin/orders/:id/shipment/ncm/sync        read the parcel's status from NCM now
+POST /api/v1/admin/orders/:id/shipment/ncm/release     the parcel was cancelled at NCM: back to packed
 ```
 
 NCM calls `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` on status changes. The webhook only triggers a check: the backend then reads the parcel's full history from NCM, because NCM reports "Delivered" both for a delivery and for a return that reached the store. Parcels still travelling are also checked every 30 minutes, since NCM does not retry failed webhooks. `shipment_events` mirrors NCM's history. Outcomes:
@@ -343,4 +344,6 @@ NCM calls `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` on status
 | `Delivered` after a delivery attempt | `delivered`, customer emailed |
 | `Returned to Warehouse` | no change: a failed attempt, NCM tries again |
 | `Sent to Vendor` / `RETURN <branch>`, then `Delivered` | `cancelled`, stock restored, COD refund allowed |
-| `Cancelled` | back to `packed`; can be booked again or refunded |
+| `Cancelled`, in the history or on NCM's order details | back to `packed`; can be booked again or refunded |
+
+NCM can cancel a parcel without adding it to the history, so each check also reads the order details (`GET /api/v1/order`). If NCM's API says nothing at all, an Admin uses `release` after checking the NCM portal. It changes only our side and cancels nothing at NCM.

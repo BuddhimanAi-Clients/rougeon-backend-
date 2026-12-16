@@ -5,7 +5,7 @@ import { AppError } from '../errors/app-error.js';
 import { createEmailOutbox } from '../email/email.service.js';
 import { webOrderDeliveredEmail } from '../email/email-templates.js';
 import { changeInventory } from '../inventory/inventory.service.js';
-import { carrierOutcome, createNcmOrder, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
+import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
 
@@ -16,8 +16,9 @@ type WebhookInput = { order_id?: unknown; order_ids?: unknown; status?: unknown;
 // off (for example by a restart) and may be retried.
 const BOOKING_STALE_MS = 2 * 60 * 1000;
 const SYNC_INTERVAL_MS = 30 * 60 * 1000;
-// NCM allows 20,000 status reads a day; 48 runs of 200 stay well below it.
-const SYNC_BATCH = 200;
+// NCM allows 20,000 order reads a day. 48 runs of 100 parcels, two reads each,
+// stay well below it.
+const SYNC_BATCH = 100;
 const RETURNED_STATUS = 'Returned to store';
 
 export function bookingInProgress(shipment: { bookingStatus: ShipmentBookingStatus; updatedAt: Date } | null | undefined) {
@@ -96,6 +97,41 @@ export async function bookNcmShipment(orderId: string, input: BookingInput) {
   }
 }
 
+/** The status history still counts when this extra check fails. */
+async function cancelledAtNcm(carrierOrderId: string) {
+  try {
+    return await fetchOrderCancelled(carrierOrderId);
+  } catch (error) {
+    logger.warn('NCM order check failed', { carrierOrderId, error: errorText(error) });
+    return false;
+  }
+}
+
+/** Never collected: the parcel is still at the store, ready to be booked again or refunded. */
+async function releaseShipment(tx: Prisma.TransactionClient, orderId: string, shipment: { id: string; carrierOrderId: string }, reason: string) {
+  await repository.updateShipment(tx, shipment.id, {
+    bookingStatus: ShipmentBookingStatus.failed,
+    carrierOrderId: null,
+    bookingError: `Nepal Can Move order ${shipment.carrierOrderId} ${reason}.`,
+  });
+  await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.packed } });
+}
+
+/**
+ * For a parcel an Admin sees cancelled in the NCM portal while NCM's API does
+ * not say so. It only changes our side; it does not cancel anything at NCM.
+ */
+export async function releaseNcmShipment(orderId: string) {
+  await repository.runTransaction(async (tx) => {
+    if ((await repository.lockOrder(tx, orderId)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    const shipment = await repository.shipmentWithOrder(tx, orderId);
+    if (shipment?.bookingStatus !== ShipmentBookingStatus.booked || !shipment.carrierOrderId) throw new AppError(409, 'SHIPMENT_NOT_BOOKED', 'This order has no Nepal Can Move shipment to release');
+    if (shipment.order.status !== OrderStatus.shipped) throw new AppError(409, 'ORDER_NOT_SHIPPED', 'Only an order that is on its way can be taken back to packed');
+    await releaseShipment(tx, orderId, { id: shipment.id, carrierOrderId: shipment.carrierOrderId }, 'was marked as cancelled by an administrator');
+  });
+  return repository.findByOrderId(orderId);
+}
+
 /**
  * Brings an order in line with NCM's own record of the parcel. Safe to repeat:
  * webhooks, the periodic check and the Admin button all end up here.
@@ -107,6 +143,7 @@ export async function syncNcmShipment(orderId: string) {
   }
   const { carrierOrderId } = shipment;
   const history = await fetchStatusHistory(carrierOrderId);
+  if (carrierOutcome(history) === 'in_transit' && await cancelledAtNcm(carrierOrderId)) history.push({ status: 'Cancelled', at: null });
   const latest = history.at(-1);
   if (!latest) return;
   const outcome = carrierOutcome(history);
@@ -135,14 +172,7 @@ export async function syncNcmShipment(orderId: string) {
 
     const { order } = current;
     if (outcome === 'cancelled' && order.status === OrderStatus.shipped) {
-      // Never collected: the parcel is still at the store, ready to be booked
-      // again or refunded.
-      await repository.updateShipment(tx, current.id, {
-        bookingStatus: ShipmentBookingStatus.failed,
-        carrierOrderId: null,
-        bookingError: `Nepal Can Move order ${carrierOrderId} was cancelled.`,
-      });
-      await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.packed } });
+      await releaseShipment(tx, orderId, { id: current.id, carrierOrderId }, 'was cancelled');
     }
     if (outcome === 'returned' && order.status === OrderStatus.shipped) {
       for (const item of [...order.items].sort((a, b) => a.variantId.localeCompare(b.variantId))) {

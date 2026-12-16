@@ -4,6 +4,7 @@ import * as service from './shipping.service.js';
 import * as rates from './rates.service.js';
 export const book: RequestHandler = async (req, res) => { res.status(201).json({ data: await service.bookNcmShipment(validatedParams<{ id: string }>(req).id, validatedBody(req)) }); };
 export const sync: RequestHandler = async (req, res) => { res.json({ data: await service.refreshNcmShipment(validatedParams<{ id: string }>(req).id) }); };
+export const release: RequestHandler = async (req, res) => { res.json({ data: await service.releaseNcmShipment(validatedParams<{ id: string }>(req).id) }); };
 // NCM gives up after 10 seconds, so it is answered before its API is asked.
 export const webhook: RequestHandler = async (req, res) => { const orderIds = await service.recordNcmWebhook(req.body); res.status(204).end(); void service.syncOrders(orderIds); };
 export const branches: RequestHandler = async (_req, res) => { res.set('Cache-Control', 'public, max-age=3600').json({ data: await rates.listBranches() }); };

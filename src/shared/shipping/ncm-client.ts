@@ -106,6 +106,22 @@ export async function fetchStatusHistory(carrierOrderId: string): Promise<NcmSta
 }
 
 /**
+ * A cancellation shows on the order in NCM's portal but may be missing from the
+ * status history, so it is read from the order itself.
+ */
+export function orderCancelled(payload: unknown) {
+  const order: unknown = Array.isArray(payload) ? payload[0] : payload;
+  if (!order || typeof order !== 'object') return false;
+  return Object.entries(order).some(([key, value]) => /status/i.test(key) && !/payment/i.test(key) && typeof value === 'string' && /cancel/i.test(value));
+}
+
+export async function fetchOrderCancelled(carrierOrderId: string): Promise<boolean> {
+  const response = await request(`/api/v1/order?id=${encodeURIComponent(carrierOrderId)}`, { timeoutMs: STATUS_TIMEOUT_MS });
+  if (!response.ok) throw new Error(`NCM responded ${response.status}`);
+  return orderCancelled(await response.json());
+}
+
+/**
  * Reads where a parcel ended up from its full history (oldest first).
  *
  * The last status alone is not enough: NCM also ends a *return* with
