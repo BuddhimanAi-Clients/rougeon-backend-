@@ -365,5 +365,25 @@ sign-in photo, video stills, link preview). Slots are listed in
 
 * `GET /api/v1/admin/site-theme` — `{ theme }`, `null` when none is on
 * `PUT /api/v1/admin/site-theme` — `{ "theme": "winter" | "christmas" | "dashain" | "tihar" | "holi" | "new-year" | null }`
-The same routes replace the storefront videos: slots `home-hero-video`,
-`home-film-preview-video` and `home-film-video` accept MP4 or WebM up to 50 MB.
+Storefront videos (slots `home-hero-video`, `home-film-preview-video`,
+`home-film-video`) accept MOV, MP4 or WebM up to 500 MB. They are uploaded in
+pieces, then converted in the background to muted H.264 MP4 (HDR is tone-mapped
+to SDR) with the `ffmpeg-static` binary, or `FFMPEG_PATH` if set:
+
+* `POST /api/v1/admin/site-images/:slot/video-uploads` — `{ size }`, returns `{ id, chunkSize }`
+* `PUT /api/v1/admin/site-images/video-uploads/:id/chunks/:index` — `application/octet-stream`, in order from 0
+* `POST /api/v1/admin/site-images/video-uploads/:id/finish` — starts the conversion
+* `GET /api/v1/admin/site-images/video-uploads/:id` — `{ status: uploading | processing | done | failed, error?, url? }`
+
+Upload state is held in memory, so it assumes one API instance. `PUT /:slot`
+still accepts an MP4 or WebM up to 50 MB as-is.
+
+### Smaller photo copies
+
+Every product, category and website photo stored in R2 gets WebP copies 160,
+640 and 1400px wide, named `<original-name>.w<width>.webp` beside the original.
+They are made in the background after an upload, and on server start for any
+photo that does not have them yet. The frontends derive these URLs themselves
+and fall back to the original. Payment QR codes and payment proofs are excluded.
+
+`GET /api/v1/admin/products?photos=missing` lists only products with no photos.

@@ -7,6 +7,7 @@ function productWhere(query: ListProductsQuery): Prisma.ProductWhereInput {
   return {
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
     ...(query.status ? { status: query.status } : {}),
+    ...(query.photos === 'missing' ? { media: { none: {} } } : {}),
     ...(query.search
       ? {
           OR: [
