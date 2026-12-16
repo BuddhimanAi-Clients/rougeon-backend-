@@ -522,3 +522,9 @@ Durable queue for transactional email. Each email is written here first; Redis/B
 | `pos_sales.cashAmount`, `qrAmount`, `split` method | Part-cash, part-QR sales |
 | `email_outbox` | Reliable email delivery through a worker |
 | `pos_sales.staffId` FK → `User.id` | Staff table merged away |
+
+## SiteImage (`site_images`)
+
+A photo an Admin has put in place of one of the storefront's built-in photos.
+`slot` (primary key, one of `SITE_IMAGE_SLOTS`), `url`, `objectKey` (R2 key),
+`updatedAt`. No row for a slot means the storefront shows its built-in photo.

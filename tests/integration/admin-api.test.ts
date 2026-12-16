@@ -89,6 +89,26 @@ test('complete Admin API contract', async (context) => {
   const cashier = await createAuthenticatedUser(UserRole.cashier);
   const admin = await createAuthenticatedUser(UserRole.admin);
 
+  await context.test('website photos: public read, admin-only changes, reset to the original', async () => {
+    await prisma.siteImage.deleteMany();
+    assert.deepEqual((await api('/api/v1/site-images')).body, { data: {} });
+    await prisma.siteImage.create({ data: { slot: 'home-story', url: 'https://cdn.example.com/story.jpg', objectKey: 'site/home-story/test.jpg' } });
+    assert.deepEqual((await api('/api/v1/site-images')).body, { data: { 'home-story': 'https://cdn.example.com/story.jpg' } });
+
+    const path = '/api/v1/admin/site-images/home-story';
+    assert.equal((await api(path, { method: 'DELETE' })).status, 401);
+    assert.equal((await api(path, { method: 'DELETE', cookie: customer.cookie })).status, 403);
+    assert.equal((await api(path, { method: 'DELETE', cookie: cashier.cookie })).status, 403);
+    const unknown = await api('/api/v1/admin/site-images/not-a-slot', { method: 'DELETE', cookie: admin.cookie });
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.body.error.code, 'SITE_IMAGE_SLOT_NOT_FOUND');
+    assert.equal((await api(path, { method: 'PUT', cookie: admin.cookie })).body.error.code, 'IMAGE_REQUIRED');
+
+    assert.equal((await api(path, { method: 'DELETE', cookie: admin.cookie })).status, 200);
+    assert.equal((await api(path, { method: 'DELETE', cookie: admin.cookie })).status, 200);
+    assert.deepEqual((await api('/api/v1/site-images')).body, { data: {} });
+  });
+
   await context.test('authorization boundary', async () => {
     assert.equal((await api('/api/v1/admin/categories')).status, 401);
     assert.equal((await api('/api/v1/admin/categories', { cookie: customer.cookie })).status, 403);
