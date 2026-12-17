@@ -23,7 +23,7 @@ import {
 import type { ListSalesQuery } from './sales.schemas.js';
 import { accrueMembership, membershipSnapshot, quoteMembership } from '../../shared/membership/membership.service.js';
 import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/membership/discount.js';
-import { priceVariant } from '../../shared/promotions/sale-pricing.js';
+import { memberAlternatives, priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { posReceiptEmail } from '../../shared/email/email-templates.js';
@@ -269,7 +269,7 @@ async function createSaleWithInventoryPolicy(
 
         const { price, originalPrice, sale } = priceVariant(sales, variant);
         const eligible = variant.product.membershipDiscountEligible;
-        discountLines.push({ price, qty: item.qty, eligible, originalPrice: sale?.stackWithMembership ? null : originalPrice });
+        discountLines.push({ price, qty: item.qty, eligible, originalPrice: sale?.stackWithMembership ? null : originalPrice, alternatives: memberAlternatives(sales, variant) });
 
         return {
           variantId: item.variantId,

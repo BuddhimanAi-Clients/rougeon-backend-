@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Prisma } from '@prisma/client';
 import { computeMembershipDiscount } from '../../src/shared/membership/discount.js';
-import { priceVariant, type ActiveSale } from '../../src/shared/promotions/sale-pricing.js';
+import { memberAlternatives, priceVariant, type ActiveSale } from '../../src/shared/promotions/sale-pricing.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 const sale = (fields: Partial<ActiveSale>): ActiveSale => ({
@@ -54,4 +54,56 @@ test('a member gets the lower of the sale price and the tier price', () => {
   assert.equal(member.discount.toFixed(2), '550.00');
   // Items excluded from membership stay at the sale price.
   assert.equal(computeMembershipDiscount([{ ...line, eligible: false }], d('30')).discount.toFixed(2), '0.00');
+});
+
+test('a member pays the cheaper outcome when two offers cover an item', () => {
+  // Offer A: 20% and combines with membership. Offer B: 25% and does not.
+  const a = sale({ id: 'a', percent: 20, stackWithMembership: true });
+  const b = sale({ id: 'b', percent: 25, stackWithMembership: false });
+  const item = variant('1000.00');
+  const chosen = priceVariant([a, b], item);
+  assert.equal(chosen.sale?.id, 'b');
+  assert.equal(chosen.price.toFixed(2), '750.00');
+  const alternatives = memberAlternatives([a, b], item);
+  assert.deepEqual(alternatives.map((option) => [option.price.toFixed(2), option.originalPrice]), [['800.00', null]]);
+
+  const line = { price: chosen.price, originalPrice: chosen.originalPrice, qty: 1, eligible: true };
+  // The cart still shows 750 for everyone: the subtotal does not move.
+  const member = computeMembershipDiscount([{ ...line, alternatives }], d('15'));
+  assert.equal(member.subtotal.toFixed(2), '750.00');
+  // 15% on top of 800 is 680, cheaper than 750 (or the 850 tier price).
+  assert.equal(member.discount.toFixed(2), '70.00');
+  assert.equal(member.subtotal.minus(member.discount).toFixed(2), '680.00');
+  // Without the fix the member would have paid 750.
+  assert.equal(computeMembershipDiscount([line], d('15')).discount.toFixed(2), '0.00');
+});
+
+test('the other offer is ignored when it is not cheaper for the member', () => {
+  const a = sale({ id: 'a', percent: 20, stackWithMembership: true });
+  const b = sale({ id: 'b', percent: 50, stackWithMembership: false });
+  const item = variant('1000.00');
+  const chosen = priceVariant([a, b], item);
+  const line = { price: chosen.price, originalPrice: chosen.originalPrice, qty: 2, eligible: true, alternatives: memberAlternatives([a, b], item) };
+  // 500 beats 800 * 0.85 = 680, and a 15% member does not reach lower through the sale price.
+  assert.equal(computeMembershipDiscount([line], d('15')).discount.toFixed(2), '0.00');
+  // Non-members are never touched.
+  assert.equal(computeMembershipDiscount([line], d('0')).discount.toFixed(2), '0.00');
+  // A product left out of the member programme gets nothing extra.
+  assert.equal(computeMembershipDiscount([{ ...line, eligible: false }], d('15')).discount.toFixed(2), '0.00');
+});
+
+test('settled lines and ordinary lines still add up', () => {
+  const a = sale({ id: 'a', percent: 20, stackWithMembership: true });
+  const b = sale({ id: 'b', percent: 25, scope: 'products', productIds: new Set(['p1']) });
+  const hoodie = variant('1000.00', 'p1');
+  const tee = variant('500.00', 'p2');
+  const lines = [hoodie, tee].map((item) => {
+    const chosen = priceVariant([a, b], item);
+    return { price: chosen.price, originalPrice: chosen.sale?.stackWithMembership ? null : chosen.originalPrice, qty: 1, eligible: true, alternatives: memberAlternatives([a, b], item) };
+  });
+  const result = computeMembershipDiscount(lines, d('15'));
+  const sum = result.lineDiscounts.reduce((total, value) => total.plus(value), d('0'));
+  assert.equal(sum.toFixed(2), result.discount.toFixed(2));
+  // Hoodie: 800 * 0.85 = 680 (250 off 1000 -> 750, 70 more). Tee: 400 * 0.85 = 340 (60 more).
+  assert.equal(result.discount.toFixed(2), '130.00');
 });

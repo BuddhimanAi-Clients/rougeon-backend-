@@ -295,7 +295,10 @@ by themselves when a sale ends or is paused.
 | createdAt, updatedAt | datetime | |
 
 Rules: sale prices are whole rupees, rounded down; when several sales cover a product the biggest
-percentage wins and they never add up.
+percentage wins and they never add up. The price in the bag is always that of the biggest sale. A member
+whose tier would pay less through another sale that covers the item (for example a smaller sale that combines
+with membership against a bigger one that does not) gets the difference as extra member discount at checkout
+and at the till; the bag subtotal does not change.
 
 ---
 
