@@ -361,6 +361,20 @@ sign-in photo, video stills, link preview). Slots are listed in
 * `PUT /api/v1/admin/site-images/:slot` — multipart `image` (JPEG, PNG or WebP, up to 8 MB)
 * `DELETE /api/v1/admin/site-images/:slot` — back to the built-in photo
 
+## Website text
+
+The wording an Admin can change on the storefront (top bar, opening banner,
+delivery strip, section headings, paragraphs, footer). The list, with where each
+text shows, its original wording and its limits, is in
+`src/shared/site-text/site-text.catalog.ts`. The website keeps its own copy of the
+original wording (`frontend/web/src/lib/site-text.ts`) and shows it when nothing
+was changed, so change both together. Changed texts are stored in `site_settings`
+under `text:<key>`; no migration.
+
+* `GET /api/v1/admin/site-texts` — every text: `key`, `group`, `label`, `where`, `fallback`, `maxLength`, `maxLines`, `value` (`null` when unchanged)
+* `PUT /api/v1/admin/site-texts/:key` — `{ "value": "..." }`; tidied and checked against the limits. Saving the original wording removes the change
+* `DELETE /api/v1/admin/site-texts/:key` — back to the original wording
+
 ## Seasonal theme
 
 * `GET /api/v1/admin/site-theme` — `{ theme }`, `null` when none is on
