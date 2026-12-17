@@ -38,6 +38,7 @@ export const SITE_TEXT_GROUPS = [
   'Campaign film',
   'Lookbook',
   'Brand story',
+  'Membership',
   'Seen on the street',
   'Footer',
 ] as const;
@@ -82,6 +83,11 @@ export const SITE_TEXTS: readonly SiteTextDefinition[] = [
   text('home.story.title', 'Brand story', 'Headline', 'Home page, the dark brand story section. Two lines.', 'Not made\nto blend in.', 50, 2),
   text('home.story.text', 'Brand story', 'Paragraph', 'Under the brand story headline.', 'ROGUEON is an independent clothing project from Kathmandu, built around attitude, restraint and useful form. No costumes. No borrowed identity. Just pieces designed to become yours.', 280),
   text('home.story.button', 'Brand story', 'Button', 'The button under the brand story paragraph.', 'Shop the collection', 28),
+
+  text('home.member.eyebrow', 'Membership', 'Small label', 'Home page, the membership section with the tier cards, the small line above the headline. Only shows once at least one tier is set up.', 'ROGUEON Membership', 30),
+  text('home.member.title', 'Membership', 'Headline', 'Home page, the membership section. Two lines.', 'Shop more.\nUnlock more.', 50, 2),
+  text('home.member.text', 'Membership', 'Paragraph', 'Under the membership headline. The tier cards themselves are changed in Membership tiers.', 'Every order, online or in store, moves you up a tier. Higher tiers get a bigger discount and a better birthday gift.', 200),
+  text('home.member.link', 'Membership', 'Link', 'The link at the right of the membership headline, to the full Membership page.', 'See all member perks', 28),
 
   text('home.social.title', 'Seen on the street', 'Heading', 'Home page, the heading above the six street photos.', 'Seen on the street', 40),
   text('home.social.link', 'Seen on the street', 'Link', 'Home page, the Instagram link at the right of that heading.', 'Follow on Instagram', 28),
