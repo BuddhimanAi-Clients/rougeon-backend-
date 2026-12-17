@@ -738,4 +738,6 @@ slot that is missing.
 
 ## Seasonal theme
 
+`GET /api/v1/site-texts` (public) returns `{ data: { [key]: text } }` with only the texts an Admin changed; the storefront shows its own wording for the rest.
+
 `GET /api/v1/site-theme` (public) returns `{ data: { theme } }`; `null` means no theme.
