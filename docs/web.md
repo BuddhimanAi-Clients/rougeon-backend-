@@ -738,6 +738,8 @@ slot that is missing.
 
 ## Seasonal theme
 
+`GET /api/v1/membership-tiers` (public) returns `{ data: [{ name, threshold, discountPercent, benefits, birthdayGiftDescription, rank }] }`, the active tiers lowest first, for the storefront's Membership page. The tiers themselves are edited in the admin panel.
+
 `GET /api/v1/site-texts` (public) returns `{ data: { [key]: text } }` with only the texts an Admin changed; the storefront shows its own wording for the rest.
 
 `GET /api/v1/site-theme` (public) returns `{ data: { theme } }`; `null` means no theme.
