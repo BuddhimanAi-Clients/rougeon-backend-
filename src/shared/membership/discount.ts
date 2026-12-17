@@ -11,6 +11,13 @@ export type DiscountLineInput = {
    * price, never both discounts.
    */
   originalPrice?: Prisma.Decimal | null;
+  /**
+   * What the same item would cost under each other offer that also covers it
+   * (same meaning as `price` and `originalPrice`). The line is priced at the
+   * biggest offer, but a member whose tier makes another offer cheaper pays that
+   * lower amount instead.
+   */
+  alternatives?: ReadonlyArray<{ price: Prisma.Decimal; originalPrice: Prisma.Decimal | null }>;
 };
 
 export type DiscountResult = {
@@ -27,6 +34,26 @@ const ZERO = new Prisma.Decimal(0);
 
 const percentOf = (amount: Prisma.Decimal, percent: Prisma.Decimal) =>
   amount.mul(percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+
+/** What the member pays for a line: the tier price on top of the offer, or the lower of the two when the offer does not combine. */
+function memberFinal(price: Prisma.Decimal, originalPrice: Prisma.Decimal | null | undefined, qty: number, percent: Prisma.Decimal) {
+  const total = price.mul(qty);
+  if (!originalPrice) return total.minus(percentOf(total, percent));
+  const original = originalPrice.mul(qty);
+  return Prisma.Decimal.min(total, original.minus(percentOf(original, percent)));
+}
+
+/** The lowest total the member can reach through another offer, if that beats the line's own offer. */
+function cheaperAlternative(line: DiscountLineInput, percent: Prisma.Decimal) {
+  if (!line.alternatives?.length || !percent.gt(0)) return null;
+  let best = memberFinal(line.price, line.originalPrice, line.qty, percent);
+  let found = false;
+  for (const alternative of line.alternatives) {
+    const total = memberFinal(alternative.price, alternative.originalPrice, line.qty, percent);
+    if (total.lt(best)) { best = total; found = true; }
+  }
+  return found ? best : null;
+}
 
 /**
  * Applies a membership percentage only to eligible lines.
@@ -48,11 +75,21 @@ export function computeMembershipDiscount(
   let percentBase = ZERO;
   let beyondSaleTotal = ZERO;
   const lineDiscounts = lines.map(() => ZERO);
+  // Lines already settled by a cheaper offer; the shared percentage skips them.
+  const settled = new Set<number>();
   lines.forEach((line, index) => {
     const lineTotal = line.price.mul(line.qty);
     subtotal = subtotal.plus(lineTotal);
     if (!line.eligible) return;
     eligibleSubtotal = eligibleSubtotal.plus(lineTotal);
+    const cheaper = cheaperAlternative(line, percent);
+    if (cheaper) {
+      const saving = lineTotal.minus(cheaper);
+      lineDiscounts[index] = saving;
+      beyondSaleTotal = beyondSaleTotal.plus(saving);
+      settled.add(index);
+      return;
+    }
     if (!line.originalPrice) {
       percentBase = percentBase.plus(lineTotal);
       return;
@@ -72,7 +109,7 @@ export function computeMembershipDiscount(
     let largestIndex = -1;
     let largestTotal = ZERO;
     lines.forEach((line, index) => {
-      if (!line.eligible || line.originalPrice) return;
+      if (!line.eligible || line.originalPrice || settled.has(index)) return;
       const lineTotal = line.price.mul(line.qty);
       const share = percentOf(lineTotal, percent);
       lineDiscounts[index] = share;

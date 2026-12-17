@@ -14,7 +14,7 @@ import { paymentInstructions } from '../payments/payment-instructions.service.js
 import { requireCompleteUserProfile } from '../../shared/customers/customer.service.js';
 import { membershipSnapshot, quoteMembership } from '../../shared/membership/membership.service.js';
 import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/membership/discount.js';
-import { priceVariant } from '../../shared/promotions/sale-pricing.js';
+import { memberAlternatives, priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { quoteDelivery } from '../../shared/shipping/rates.service.js';
 import type { CheckoutBody } from './checkout.schemas.js';
@@ -148,7 +148,7 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
       }
       const { price, originalPrice, sale } = priceVariant(sales, item.variant);
       const eligible = item.variant.product.membershipDiscountEligible;
-      membershipLines.push({ price, qty: item.qty, eligible, originalPrice: sale?.stackWithMembership ? null : originalPrice });
+      membershipLines.push({ price, qty: item.qty, eligible, originalPrice: sale?.stackWithMembership ? null : originalPrice, alternatives: memberAlternatives(sales, item.variant) });
       orderItems.push({
         variantId: item.variant.id,
         productName: item.variant.product.name,

@@ -61,6 +61,24 @@ export function priceVariant(
   return applySale(variant.price, saleForProduct(sales, { productId: variant.product.id, categoryId: variant.product.categoryId }));
 }
 
+/**
+ * The other offers that cover a product, priced as the checkout lines expect:
+ * `originalPrice` is only kept for offers that do not combine with membership.
+ */
+export function memberAlternatives(
+  sales: readonly ActiveSale[],
+  variant: { price: Prisma.Decimal; product: { id: string; categoryId: string } },
+) {
+  const item = { productId: variant.product.id, categoryId: variant.product.categoryId };
+  const chosen = saleForProduct(sales, item);
+  return sales
+    .filter((sale) => sale !== chosen && covers(sale, item))
+    .map((sale) => {
+      const priced = applySale(variant.price, sale);
+      return { price: priced.price, originalPrice: sale.stackWithMembership ? null : priced.originalPrice };
+    });
+}
+
 /** The part of a sale that product, cart and wishlist responses carry. */
 export function saleSummary(sale: ActiveSale | null) {
   return sale && {
