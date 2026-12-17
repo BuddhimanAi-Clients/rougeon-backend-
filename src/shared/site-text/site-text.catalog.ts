@@ -32,9 +32,9 @@ const text = (
 export const SITE_TEXT_GROUPS = [
   'Top bar',
   'Opening banner',
-  'Delivery strip',
   'Categories',
   'New arrivals',
+  'Delivery strip',
   'Campaign film',
   'Lookbook',
   'Brand story',
@@ -50,6 +50,14 @@ export const SITE_TEXTS: readonly SiteTextDefinition[] = [
   text('home.hero.title', 'Opening banner', 'Big headline', 'Home page, over the opening video. Each word goes on its own line.', 'Break Rules Repeat', 40),
   text('home.hero.cta', 'Opening banner', 'Button', 'Home page, the button on the opening video. During an offer the button talks about the offer instead.', 'Shop new arrivals', 28),
 
+  text('home.categories.eyebrow', 'Categories', 'Small label', 'Home page, the small grey line above “Shop by category”.', 'The collection', 30),
+  text('home.categories.title', 'Categories', 'Heading', 'Home page, the heading above the category photos.', 'Shop by category', 40),
+  text('home.categories.link', 'Categories', 'Link', 'Home page, the link at the right of that heading.', 'Shop all', 24),
+
+  text('home.arrivals.eyebrow', 'New arrivals', 'Small label', 'Home page, the small grey line above “New arrivals”.', 'Just dropped', 30),
+  text('home.arrivals.title', 'New arrivals', 'Heading', 'Home page, the heading above the newest products.', 'New arrivals', 40),
+  text('home.arrivals.link', 'New arrivals', 'Link', 'Home page, the link at the right of that heading.', 'View all', 24),
+
   text('usp.1.title', 'Delivery strip', 'Box 1, title', 'Home page, the row of four boxes under “Shop by category” and “New arrivals”. First box, bold line.', 'Delivery across Nepal', 40),
   text('usp.1.text', 'Delivery strip', 'Box 1, small line', 'First box, the small line under the title.', 'Door-to-door or branch pick-up', 60),
   text('usp.2.title', 'Delivery strip', 'Box 2, title', 'Second box, bold line.', 'Cash on delivery', 40),
@@ -58,14 +66,6 @@ export const SITE_TEXTS: readonly SiteTextDefinition[] = [
   text('usp.3.text', 'Delivery strip', 'Box 3, small line', 'Third box, the small line under the title.', 'Scan and pay in full online', 60),
   text('usp.4.title', 'Delivery strip', 'Box 4, title', 'Fourth box, bold line.', 'Visit the store', 40),
   text('usp.4.text', 'Delivery strip', 'Box 4, small line', 'Fourth box, the small line under the title. Usually the shop address.', 'Sambala Complex, Boudha, Kathmandu', 80),
-
-  text('home.categories.eyebrow', 'Categories', 'Small label', 'Home page, the small grey line above “Shop by category”.', 'The collection', 30),
-  text('home.categories.title', 'Categories', 'Heading', 'Home page, the heading above the category photos.', 'Shop by category', 40),
-  text('home.categories.link', 'Categories', 'Link', 'Home page, the link at the right of that heading.', 'Shop all', 24),
-
-  text('home.arrivals.eyebrow', 'New arrivals', 'Small label', 'Home page, the small grey line above “New arrivals”.', 'Just dropped', 30),
-  text('home.arrivals.title', 'New arrivals', 'Heading', 'Home page, the heading above the newest products.', 'New arrivals', 40),
-  text('home.arrivals.link', 'New arrivals', 'Link', 'Home page, the link at the right of that heading.', 'View all', 24),
 
   text('home.film.eyebrow', 'Campaign film', 'Small label', 'Home page, the dark video section, the small line above the headline.', 'The campaign film', 30),
   text('home.film.title', 'Campaign film', 'Headline (computer)', 'Home page, the dark video section, on computers and tablets. Two lines.', 'Shot in the rain.\nMade for the street.', 60, 2),
