@@ -37,6 +37,12 @@ export const listProductsQuerySchema = z.object({
   photos: z.enum(['missing']).optional(),
 });
 
+export const bulkStatusBodySchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(128)).min(1).max(500).refine((ids) => new Set(ids).size === ids.length, 'Each product can appear only once'),
+  status: z.enum(['active', 'draft']),
+});
+export type BulkStatusBody = z.infer<typeof bulkStatusBodySchema>;
+
 export type ProductIdParams = z.infer<typeof productIdParamsSchema>;
 export type CreateProductBody = z.infer<typeof createProductBodySchema>;
 export type UpdateProductBody = z.infer<typeof updateProductBodySchema>;

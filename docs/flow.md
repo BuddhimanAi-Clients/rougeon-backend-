@@ -132,3 +132,19 @@ A guest never has a `userId` anywhere in their request context — only a `sessi
 | Real-time updates | Receives `stock.updated` | Receives + can also trigger `stock.updated` |
 
 Both channels ultimately call the same `incrementStock()` / `decrementStock()` functions and write to the same `inventory_logs` table — this is what keeps stock correct and in sync regardless of which channel a sale came from.
+
+## Launch reset
+
+`npm run reset:launch` clears the data made while testing and keeps the catalogue. Run it once, before launch.
+
+**Kept:** categories, products, variants, product photos, website photos, text and theme, the payment QR, membership tiers, and staff (admin and cashier) logins and sessions.
+**Emptied:** customer accounts (with their sessions, addresses, carts, wishlists, membership profiles and spending), guest carts, orders, payments, shipments, POS sales, offers, the stock log, product imports, purchasing records, queued emails and verification codes.
+**Changed:** active products become drafts (archived ones stay archived) and every variant's stock becomes 0, without writing a log entry, so the stock log begins with the first real restock.
+
+Steps:
+
+1. Cancel any live Nepal Can Move bookings with the courier. Wiping our records does not cancel them.
+2. Take a backup or snapshot of the database.
+3. `npm run reset:launch` is a dry run. It prints counts, the database name and host, live courier bookings, and the staff logins that stay.
+4. `npm run reset:launch -- --apply --confirm=<database name> [--courier-bookings-cancelled]`. Everything runs in one transaction and checkouts wait until it commits. It refuses a mismatched database name, live courier bookings without the flag, and customer accounts linked to the payment QR history. Afterwards it deletes payment screenshots from R2 and clears the email queue. If either step fails, the database stays reset and the output says what to clean up by hand. Running it again is harmless.
+5. Restock (Purchasing > receive, or Stock > restock), then tick products on the Products page and choose **Make live**.

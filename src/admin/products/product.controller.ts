@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { validatedBody, validatedParams, validatedQuery } from '../../shared/validation/validation.middleware.js';
-import type { CreateProductBody, ListProductsQuery, ProductIdParams, UpdateProductBody } from './product.schemas.js';
+import type { BulkStatusBody, CreateProductBody, ListProductsQuery, ProductIdParams, UpdateProductBody } from './product.schemas.js';
 import * as productService from './product.service.js';
 
 export const createProduct: RequestHandler = async (request, response) => {
@@ -50,4 +50,8 @@ export const renameColor: RequestHandler = async (request, response) => {
 };
 export const catalogOptions: RequestHandler = async (_request, response) => {
   response.status(200).json({ data: await productService.getCatalogOptions() });
+};
+export const setStatusBulk: RequestHandler = async (request, response) => {
+  const { ids, status } = validatedBody<BulkStatusBody>(request);
+  response.status(200).json({ data: await productService.setStatusBulk(ids, status) });
 };

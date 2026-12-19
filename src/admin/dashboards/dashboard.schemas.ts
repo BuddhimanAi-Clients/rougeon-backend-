@@ -16,6 +16,8 @@ export const dashboardSalesQuerySchema = z
   });
 export const lowStockQuerySchema = z.object({
   threshold: z.coerce.number().int().min(0).max(2_147_483_647).default(10),
+  // Also list variants of draft products (the Stock page shows both).
+  includeDrafts: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
 });
 
 export type DashboardSalesQuery = z.infer<typeof dashboardSalesQuerySchema>;

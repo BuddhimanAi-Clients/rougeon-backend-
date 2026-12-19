@@ -145,3 +145,28 @@ export async function removeImage(productId: string, imageId: string) {
   if (!image) throw new AppError(404, 'PRODUCT_IMAGE_NOT_FOUND', 'Product image was not found');
   if (image.objectKey) await deleteObject(image.objectKey);
 }
+
+/**
+ * Make many products live (or back to draft) at once, as after the launch reset.
+ * Archived products and products without a variant are skipped; the rest are changed
+ * and the reply says which live products have no stock or no photos yet.
+ */
+export async function setStatusBulk(ids: string[], status: 'active' | 'draft') {
+  const found = await productRepository.findForStatusChange(ids);
+  const missing = ids.filter((id) => !found.some((product) => product.id === id));
+  const skipped = [
+    ...missing.map((id) => ({ id, name: null as string | null, reason: 'not found' })),
+    ...found.filter((product) => product.status === 'archived').map((product) => ({ id: product.id, name: product.name, reason: 'archived; restore it first' })),
+    ...(status === 'active' ? found.filter((product) => product.status !== 'archived' && product.variants.length === 0).map((product) => ({ id: product.id, name: product.name, reason: 'has no sizes or colours yet' })) : []),
+  ];
+  const changing = found.filter((product) => !skipped.some((entry) => entry.id === product.id));
+  const result = await productRepository.setStatus(changing.map((product) => product.id), status);
+  const names = (list: typeof changing) => list.map((product) => product.name);
+  return {
+    status,
+    updated: result.count,
+    skipped,
+    liveWithoutStock: status === 'active' ? names(changing.filter((product) => product.variants.every((variant) => variant.stockQty <= 0))) : [],
+    liveWithoutPhotos: status === 'active' ? names(changing.filter((product) => product._count.media === 0 && !(Array.isArray(product.images) && product.images.length > 0))) : [],
+  };
+}

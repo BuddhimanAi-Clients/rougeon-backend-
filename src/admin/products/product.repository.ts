@@ -36,7 +36,7 @@ export async function listProducts(query: ListProductsQuery) {
   return prisma.$transaction([
     prisma.product.findMany({
       where,
-    include: { category: true, media: { orderBy: { sortOrder: 'asc' } }, _count: { select: { variants: { where: { archivedAt: null } } } } },
+    include: { category: true, media: { orderBy: { sortOrder: 'asc' } }, _count: { select: { variants: { where: { archivedAt: null } } } }, variants: { where: { archivedAt: null }, select: { stockQty: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
       ...paginationArgs(query),
     }),
@@ -114,4 +114,15 @@ export function removeProductImage(productId: string, imageId: string) {
     await transaction.product.update({ where: { id: productId }, data: { images: all.map((item) => item.publicUrl) } });
     return image;
   });
+}
+
+export function findForStatusChange(ids: string[]) {
+  return prisma.product.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, name: true, status: true, images: true, _count: { select: { media: true } }, variants: { where: { archivedAt: null }, select: { stockQty: true } } },
+  });
+}
+
+export function setStatus(ids: string[], status: 'active' | 'draft') {
+  return prisma.product.updateMany({ where: { id: { in: ids }, status: { not: 'archived' } }, data: { status } });
 }

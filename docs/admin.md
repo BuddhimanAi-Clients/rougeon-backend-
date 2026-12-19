@@ -67,6 +67,7 @@ GET    /api/v1/admin/products?categoryId=c2        list, filterable by category 
 GET    /api/v1/admin/products/options                standard sizes + colours in use
 GET    /api/v1/admin/products/:id                    get one
 PATCH  /api/v1/admin/products/:id                     edit
+PATCH  /api/v1/admin/products/status                  bulk { ids[], status: active|draft }; skips archived, missing and variant-less products and lists live products with no stock or photos
 DELETE /api/v1/admin/products/:id                      delete/archive
 ```
 Products filtered by category use a query param (`?categoryId=`), not a nested `/categories/:id/products` route — one consistent way to fetch/filter products, matching the pattern the website's public product listing also uses.
@@ -116,7 +117,7 @@ GET /api/v1/admin/dashboards/sales?range=month
 GET /api/v1/admin/dashboards/sales?date=2026-08-10
 GET /api/v1/admin/dashboards/sales?from=2026-08-01&to=2026-08-10
 
-GET /api/v1/admin/dashboards/low-stock?threshold=10
+GET /api/v1/admin/dashboards/low-stock?threshold=10 (?includeDrafts=true also lists draft products, used by the Stock page)
 ```
 Sales response breaks out web vs. POS separately, not just a combined total:
 ```json

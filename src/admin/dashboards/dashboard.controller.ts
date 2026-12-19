@@ -7,5 +7,5 @@ export const sales: RequestHandler = async (request, response) => {
   response.status(200).json(await dashboardService.sales(validatedQuery<DashboardSalesQuery>(request)));
 };
 export const lowStock: RequestHandler = async (request, response) => {
-  response.status(200).json(await dashboardService.lowStock(validatedQuery<LowStockQuery>(request).threshold));
+  response.status(200).json(await dashboardService.lowStock(validatedQuery<LowStockQuery>(request).threshold, validatedQuery<LowStockQuery>(request).includeDrafts));
 };

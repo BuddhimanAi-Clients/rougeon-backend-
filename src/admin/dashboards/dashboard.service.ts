@@ -61,7 +61,7 @@ export async function sales(query: DashboardSalesQuery) {
   };
 }
 
-export async function lowStock(threshold: number) {
-  const variants = await dashboardRepository.findLowStock(threshold);
+export async function lowStock(threshold: number, includeDrafts = false) {
+  const variants = await dashboardRepository.findLowStock(threshold, includeDrafts);
   return { threshold, count: variants.length, data: variants };
 }

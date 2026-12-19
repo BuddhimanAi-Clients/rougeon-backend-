@@ -4,6 +4,7 @@ import { productVariantRouter } from '../variants/variant.routes.js';
 import * as productController from './product.controller.js';
 import { imageUpload, mediaUploadError } from '../../shared/media/media.middleware.js';
 import {
+  bulkStatusBodySchema,
   createProductBodySchema,
   imageColorBodySchema,
   renameColorBodySchema,
@@ -17,6 +18,8 @@ export const productRouter = Router();
 productRouter.get('/options', productController.catalogOptions);
 productRouter.post('/', validateRequest({ body: createProductBodySchema }), productController.createProduct);
 productRouter.get('/', validateRequest({ query: listProductsQuerySchema }), productController.listProducts);
+// Before '/:id' so "status" is never read as a product id.
+productRouter.patch('/status', validateRequest({ body: bulkStatusBodySchema }), productController.setStatusBulk);
 productRouter.post('/:id/images', validateRequest({ params: productIdParamsSchema }), imageUpload(8 * 1024 * 1024, 20).array('images', 20), mediaUploadError, productController.addImages);
 productRouter.patch('/:id/images/:imageId', validateRequest({ params: productIdParamsSchema, body: imageColorBodySchema }), productController.setImageColor);
 productRouter.patch('/:id/colors', validateRequest({ params: productIdParamsSchema, body: renameColorBodySchema }), productController.renameColor);
