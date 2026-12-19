@@ -401,3 +401,29 @@ photo that does not have them yet. The frontends derive these URLs themselves
 and fall back to the original. Payment QR codes and payment proofs are excluded.
 
 `GET /api/v1/admin/products?photos=missing` lists only products with no photos.
+
+## Purchasing (warehouse)
+
+`src/admin/purchasing/`, mounted at `/api/v1/admin/purchasing`. Admin only. Stock changes go through `shared/inventory` inside one transaction with the record that causes them.
+
+```
+GET    /overview                      year's purchases by month, on order, owed, late orders, supplier scorecard
+GET    /catalog?search=               products with their live variants and last unit cost paid (order picker)
+GET    /suppliers                     with orders, billed, paid, balance
+POST   /suppliers  PUT|DELETE /suppliers/:id   (delete only without history; otherwise set isActive=false)
+GET    /suppliers/:id
+GET    /orders?status=open|draft|…&supplierId=&search=&page=&limit=
+POST   /orders                        { supplierId, orderDate, expectedDate?, freightCost, dutyCost, otherCost, items[{variantId, orderedQty, unitCost}], place? }
+GET    /orders/:id   PUT /orders/:id  (not when closed/cancelled; lines with deliveries cannot be removed)
+DELETE /orders/:id                    untouched drafts only
+POST   /orders/:id/place | /close {reason} | /reopen | /cancel (cancel only with no deliveries)
+POST   /orders/:id/receipts           { receivedAt?, deliveryReference?, lines[{purchaseOrderItemId, acceptedQty, rejectedQty, rejectReason?}], allowOverReceipt? }
+POST   /receipts/:id/void {reason}    409 if the units were sold or its rejects were already returned
+GET    /returns?resolution=&supplierId=
+POST   /returns                       { supplierId, purchaseOrderId?, source: rejected|stock, reason, lines[{purchaseOrderItemId | variantId, qty, unitCost?}] }
+PATCH  /returns/:id/resolution        { resolution, resolutionNote? }
+POST   /returns/:id/cancel            pending returns only; stock returns go back into stock
+GET    /payments?supplierId=   POST /payments   DELETE /payments/:id
+```
+
+Accepting more than the supplier still owes returns `422 OVER_RECEIPT` unless `allowOverReceipt` is true.

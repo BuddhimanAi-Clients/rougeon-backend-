@@ -14,7 +14,7 @@ This supersedes the original PRD schema in the ways noted in the last section. T
 |---|---|
 | `UserRole` | `customer`, `cashier`, `admin` |
 | `ProductStatus` | `draft`, `active`, `archived` |
-| `InventoryReason` | `web_order`, `pos_sale`, `restock`, `adjustment`, `initial_stock` |
+| `InventoryReason` | `web_order`, `pos_sale`, `restock`, `adjustment`, `initial_stock`, `purchase_receipt`, `supplier_return` |
 | `InventorySource` | `website`, `pos`, `admin` |
 | `OrderStatus` | `pending`, `confirmed`, `packed`, `shipped`, `delivered`, `cancelled` |
 | `WebPaymentMethod` | `qr`, `cod` |
@@ -536,3 +536,18 @@ A photo an Admin has put in place of one of the storefront's built-in photos.
 
 Storefront-wide settings an Admin controls, as `key` / `value`. The only key
 today is `theme` (the seasonal look). No row means the default: no theme.
+
+## Purchasing (`suppliers`, `purchase_orders`, `goods_receipts`, `supplier_returns`, `supplier_payments`)
+
+Tracks stock bought from factories. Stock still lives only on `product_variants.stockQty` and changes only through the shared inventory service.
+
+| Table | Purpose |
+|---|---|
+| `suppliers` | Factories and wholesalers. `isActive=false` keeps history but blocks new orders. |
+| `purchase_orders` | `poNumber` (`PO-0001`), supplier, `status` (`draft`, `ordered`, `partially_received`, `received`, `closed`, `cancelled`), order/expected dates, `freightCost`, `dutyCost`, `otherCost`, factory reference. |
+| `purchase_order_items` | One per variant per order: `orderedQty`, `unitCost`. Unique `(purchaseOrderId, variantId)`. |
+| `goods_receipts` / `goods_receipt_items` | One delivery (`GRN-0001`). Per line `acceptedQty` (added to stock, inventory reason `purchase_receipt`) and `rejectedQty` (held aside, never in stock). `voidedAt` marks a delivery entered by mistake; its accepted units are taken back out. |
+| `supplier_returns` / `supplier_return_items` | Units sent back (`RTV-0001`). `source=rejected` (held units, no stock change) or `source=stock` (taken out of stock, reason `supplier_return`). `resolution`: `pending`, `replacement`, `credit`, `written_off`. `cancelledAt` puts stock back. |
+| `supplier_payments` | `kind` `payment` (we paid) or `refund` (they paid back), method, date, optional order. |
+
+Derived figures (not stored): per line, outstanding = ordered − (accepted − stock returns that are pending or being replaced); billed = (accepted − stock returns replaced or credited) × unit cost, plus extra costs once anything has arrived; supplier balance = billed − payments + refunds. Order status moves between `ordered`, `partially_received` and `received` from these figures; `draft`, `closed` and `cancelled` are set by the admin.

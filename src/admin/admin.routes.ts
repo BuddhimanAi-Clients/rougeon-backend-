@@ -16,6 +16,7 @@ import { importRouter } from './imports/import.routes.js';
 import { adminSiteImageRouter } from './site-images/site-image.routes.js';
 import { adminSiteThemeRouter } from './site-theme/site-theme.routes.js';
 import { adminSiteTextRouter } from './site-text/site-text.routes.js';
+import { purchasingRouter } from './purchasing/purchasing.routes.js';
 
 export const adminRouter = Router();
 
@@ -37,3 +38,4 @@ adminRouter.use('/imports', importRouter);
 adminRouter.use('/site-images', adminSiteImageRouter);
 adminRouter.use('/site-theme', adminSiteThemeRouter);
 adminRouter.use('/site-texts', adminSiteTextRouter);
+adminRouter.use('/purchasing', purchasingRouter);

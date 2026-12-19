@@ -69,6 +69,8 @@ export async function variantUsage(id: string) {
           wishlistItems: true,
           orderItems: true,
           posSaleItems: true,
+          purchaseOrderItems: true,
+          supplierReturnItems: true,
         },
       },
     },

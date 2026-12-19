@@ -25,6 +25,11 @@ enum InventoryReason {
   restock
   adjustment
   initial_stock
+  // Goods accepted from a supplier delivery (goods received note).
+  purchase_receipt
+  // Defective units sent back to the supplier out of sellable stock, or a
+  // voided delivery taken back out.
+  supplier_return
 }
 
 enum InventorySource {
@@ -130,6 +135,57 @@ enum SaleTheme {
   dashain
 }
 
+// Draft: being prepared. Ordered: placed with the factory. Partially received
+// and received follow the deliveries. Closed: the rest will not come (short
+// shipment accepted). Cancelled: nothing was received.
+enum PurchaseOrderStatus {
+  draft
+  ordered
+  partially_received
+  received
+  closed
+  cancelled
+}
+
+enum SupplierReturnReason {
+  defective
+  damaged_in_transit
+  wrong_item
+  wrong_size_or_colour
+  excess
+  other
+}
+
+// rejected: units held back at delivery inspection, never in stock.
+// stock: units taken out of sellable stock (a defect found later).
+enum SupplierReturnSource {
+  rejected
+  stock
+}
+
+// pending: sent back, waiting for the factory. replacement: the factory sends
+// new units (received as a normal delivery). credit: the factory does not
+// charge for them or pays back. written_off: the factory refuses, a loss.
+enum SupplierReturnResolution {
+  pending
+  replacement
+  credit
+  written_off
+}
+
+enum SupplierPaymentKind {
+  payment
+  refund
+}
+
+enum SupplierPaymentMethod {
+  cash
+  bank_transfer
+  qr
+  cheque
+  other
+}
+
 enum ShipmentCarrier {
   nepal_can_move
 }
@@ -167,6 +223,10 @@ model User {
   membershipSignupClaim MembershipSignupClaim?
   membershipTierAudits MembershipTierAudit[]
   productImports   ProductImport[]
+  purchaseOrders   PurchaseOrder[]  @relation("PurchaseOrderCreator")
+  goodsReceipts    GoodsReceipt[]   @relation("GoodsReceiptReceiver")
+  supplierReturns  SupplierReturn[] @relation("SupplierReturnCreator")
+  supplierPayments SupplierPayment[] @relation("SupplierPaymentRecorder")
 
   @@map("users")
 }
@@ -357,6 +417,8 @@ model ProductVariant {
   wishlistItems WishlistItem[]
   orderItems    OrderItem[]
   posSaleItems  PosSaleItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+  supplierReturnItems SupplierReturnItem[]
 
   @@index([productId])
   @@map("product_variants")
@@ -842,4 +904,184 @@ model SiteSetting {
   updatedAt DateTime @updatedAt
 
   @@map("site_settings")
+}
+
+// A factory or wholesaler the brand buys stock from.
+model Supplier {
+  id            String   @id @default(cuid())
+  name          String
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?  @db.Text
+  notes         String?  @db.Text
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  purchaseOrders PurchaseOrder[]
+  returns       SupplierReturn[]
+  payments      SupplierPayment[]
+
+  @@index([isActive, name])
+  @@map("suppliers")
+}
+
+// What the brand ordered from a supplier. Stock changes only when a delivery
+// is received against it.
+model PurchaseOrder {
+  id               String              @id @default(cuid())
+  poNumber         String              @unique
+  supplierId       String
+  status           PurchaseOrderStatus @default(draft)
+  // The factory's own invoice or reference number.
+  supplierReference String?
+  orderDate        DateTime            @db.Date
+  expectedDate     DateTime?           @db.Date
+  // Costs on top of the goods, spread over the units as landed cost.
+  freightCost      Decimal             @default(0) @db.Decimal(12, 2)
+  dutyCost         Decimal             @default(0) @db.Decimal(12, 2)
+  otherCost        Decimal             @default(0) @db.Decimal(12, 2)
+  notes            String?             @db.Text
+  createdById      String?
+  placedAt         DateTime?
+  closedAt         DateTime?
+  closeReason      String?             @db.Text
+  cancelledAt      DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  supplier         Supplier            @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  createdBy        User?               @relation("PurchaseOrderCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  items            PurchaseOrderItem[]
+  receipts         GoodsReceipt[]
+  returns          SupplierReturn[]
+  payments         SupplierPayment[]
+
+  @@index([supplierId])
+  @@index([status])
+  @@index([orderDate])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String         @id @default(cuid())
+  purchaseOrderId String
+  variantId       String
+  orderedQty      Int
+  unitCost        Decimal        @db.Decimal(12, 2)
+  purchaseOrder   PurchaseOrder  @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  variant         ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  receiptItems    GoodsReceiptItem[]
+  returnItems     SupplierReturnItem[]
+
+  @@unique([purchaseOrderId, variantId])
+  @@index([variantId])
+  @@map("purchase_order_items")
+}
+
+// One delivery from the supplier (goods received note). Accepted units go into
+// stock; rejected units are held for return.
+model GoodsReceipt {
+  id              String    @id @default(cuid())
+  receiptNumber   String    @unique
+  purchaseOrderId String
+  receivedAt      DateTime
+  // The supplier's delivery challan or invoice number.
+  deliveryReference String?
+  notes           String?   @db.Text
+  receivedById    String?
+  // Entered by mistake: its stock was taken back out.
+  voidedAt        DateTime?
+  voidReason      String?   @db.Text
+  createdAt       DateTime  @default(now())
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  receivedBy      User?     @relation("GoodsReceiptReceiver", fields: [receivedById], references: [id], onDelete: SetNull)
+  items           GoodsReceiptItem[]
+
+  @@index([purchaseOrderId])
+  @@index([receivedAt])
+  @@map("goods_receipts")
+}
+
+model GoodsReceiptItem {
+  id                  String  @id @default(cuid())
+  receiptId           String
+  purchaseOrderItemId String
+  acceptedQty         Int
+  rejectedQty         Int
+  rejectReason        String?
+  receipt             GoodsReceipt      @relation(fields: [receiptId], references: [id], onDelete: Cascade)
+  purchaseOrderItem   PurchaseOrderItem @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Restrict)
+
+  @@unique([receiptId, purchaseOrderItemId])
+  @@index([purchaseOrderItemId])
+  @@map("goods_receipt_items")
+}
+
+// Units sent back to a supplier.
+model SupplierReturn {
+  id              String                   @id @default(cuid())
+  returnNumber    String                   @unique
+  supplierId      String
+  purchaseOrderId String?
+  source          SupplierReturnSource
+  reason          SupplierReturnReason
+  resolution      SupplierReturnResolution @default(pending)
+  returnedAt      DateTime
+  notes           String?                  @db.Text
+  resolvedAt      DateTime?
+  resolutionNote  String?                  @db.Text
+  createdById     String?
+  // Recorded by mistake: units taken from stock were put back.
+  cancelledAt     DateTime?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  supplier        Supplier                 @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrder   PurchaseOrder?           @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  createdBy       User?                    @relation("SupplierReturnCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  items           SupplierReturnItem[]
+
+  @@index([supplierId])
+  @@index([purchaseOrderId])
+  @@index([resolution])
+  @@map("supplier_returns")
+}
+
+model SupplierReturnItem {
+  id                  String  @id @default(cuid())
+  returnId            String
+  variantId           String
+  // Set when the units came from a purchase order; required for rejected units.
+  purchaseOrderItemId String?
+  qty                 Int
+  unitCost            Decimal @db.Decimal(12, 2)
+  supplierReturn      SupplierReturn     @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  variant             ProductVariant     @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  purchaseOrderItem   PurchaseOrderItem? @relation(fields: [purchaseOrderItemId], references: [id], onDelete: Restrict)
+
+  @@index([returnId])
+  @@index([variantId])
+  @@index([purchaseOrderItemId])
+  @@map("supplier_return_items")
+}
+
+// Money paid to a supplier (advance or balance), or paid back by one.
+model SupplierPayment {
+  id              String                @id @default(cuid())
+  supplierId      String
+  purchaseOrderId String?
+  kind            SupplierPaymentKind   @default(payment)
+  amount          Decimal               @db.Decimal(12, 2)
+  method          SupplierPaymentMethod
+  paidAt          DateTime              @db.Date
+  reference       String?
+  notes           String?               @db.Text
+  recordedById    String?
+  createdAt       DateTime              @default(now())
+  supplier        Supplier              @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseOrder   PurchaseOrder?        @relation(fields: [purchaseOrderId], references: [id], onDelete: SetNull)
+  recordedBy      User?                 @relation("SupplierPaymentRecorder", fields: [recordedById], references: [id], onDelete: SetNull)
+
+  @@index([supplierId, paidAt])
+  @@index([purchaseOrderId])
+  @@map("supplier_payments")
 }
