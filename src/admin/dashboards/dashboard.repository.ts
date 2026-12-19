@@ -19,6 +19,7 @@ export async function aggregateSales(start: Date, end: Date) {
       FROM "pos_sales"
       WHERE "createdAt" >= ${start}
         AND "createdAt" < ${end}
+        AND "manualDiscountKind" IS DISTINCT FROM 'pr'::"PosManualDiscountKind"
     `),
   ]);
   return {
@@ -40,6 +41,7 @@ export async function aggregateProductSales(start: Date, end: Date) {
       SELECT psi."productName", MAX(psi."productImageUrl") AS "productImageUrl", SUM(psi."qty") AS "units", COALESCE(SUM(psi."price" * psi."qty"), 0) AS "revenue"
       FROM "pos_sale_items" psi JOIN "pos_sales" ps ON ps."id" = psi."saleId"
       WHERE ps."createdAt" >= ${start} AND ps."createdAt" < ${end}
+        AND ps."manualDiscountKind" IS DISTINCT FROM 'pr'::"PosManualDiscountKind"
       GROUP BY psi."productName"`),
   ]);
   return { web, pos };
@@ -55,4 +57,38 @@ export function findLowStock(threshold: number, includeDrafts = false) {
     },
     orderBy: [{ stockQty: 'asc' }, { sku: 'asc' }, { id: 'asc' }],
   });
+}
+
+type GiveawayAggregate = { sales: bigint; units: bigint | null; value: Prisma.Decimal | null };
+type DiscountAggregate = { sales: bigint; amount: Prisma.Decimal | null; member: Prisma.Decimal | null };
+
+/** PR giveaways in a period: how many tickets, units and their normal selling value. */
+export async function aggregateGiveaways(start: Date, end: Date) {
+  const [row] = await prisma.$queryRaw<GiveawayAggregate[]>(Prisma.sql`
+    SELECT COUNT(DISTINCT ps."id") AS "sales", SUM(psi."qty") AS "units", SUM(psi."price" * psi."qty") AS "value"
+    FROM "pos_sales" ps JOIN "pos_sale_items" psi ON psi."saleId" = ps."id"
+    WHERE ps."manualDiscountKind" = 'pr'::"PosManualDiscountKind" AND ps."createdAt" >= ${start} AND ps."createdAt" < ${end}`);
+  return { sales: Number(row?.sales ?? 0n), units: Number(row?.units ?? 0n), value: row?.value ?? new Prisma.Decimal(0) };
+}
+
+/** Money taken off at the till in a period (manual and member discounts), PR giveaways excluded. */
+export async function aggregateDiscounts(start: Date, end: Date) {
+  const [row] = await prisma.$queryRaw<DiscountAggregate[]>(Prisma.sql`
+    SELECT COUNT(*) FILTER (WHERE "manualDiscountKind" = 'discount'::"PosManualDiscountKind") AS "sales",
+      SUM("manualDiscountAmount") FILTER (WHERE "manualDiscountKind" = 'discount'::"PosManualDiscountKind") AS "amount",
+      SUM("merchandiseDiscount") AS "member"
+    FROM "pos_sales"
+    WHERE "createdAt" >= ${start} AND "createdAt" < ${end} AND "manualDiscountKind" IS DISTINCT FROM 'pr'::"PosManualDiscountKind"`);
+  return { sales: Number(row?.sales ?? 0n), manual: row?.amount ?? new Prisma.Decimal(0), member: row?.member ?? new Prisma.Decimal(0) };
+}
+
+type StockValueRow = { status: ProductStatus; units: bigint | null; value: Prisma.Decimal | null; variants: bigint };
+
+/** Units on hand and what they sell for at today's price, split by live and draft products. */
+export function stockValue() {
+  return prisma.$queryRaw<StockValueRow[]>(Prisma.sql`
+    SELECT p."status", SUM(v."stockQty") AS "units", SUM(v."stockQty" * v."price") AS "value", COUNT(*) AS "variants"
+    FROM "product_variants" v JOIN "products" p ON p."id" = v."productId"
+    WHERE v."archivedAt" IS NULL AND v."stockQty" > 0 AND p."status" <> 'archived'::"ProductStatus"
+    GROUP BY p."status"`);
 }

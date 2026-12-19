@@ -8,6 +8,8 @@ export const listPosSalesQuerySchema = z
     ...paginationQueryFields,
     staffId: z.string().trim().min(1).max(128).optional(),
     paymentMethod: z.enum(PosPaymentMethod).optional(),
+    // pr: PR giveaways; discount: sales with a manual discount.
+    kind: z.enum(['pr', 'discount']).optional(),
     needsReview: z
       .enum(['true', 'false'])
       .transform((value) => value === 'true')

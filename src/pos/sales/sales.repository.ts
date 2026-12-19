@@ -39,6 +39,11 @@ const storedSaleSelect = {
   membershipDiscountWaivedPercent: true,
   membershipDiscountWaivedAmount: true,
   membershipDiscountWaivedReason: true,
+  manualDiscountKind: true,
+  manualDiscountPercent: true,
+  manualDiscountAmount: true,
+  manualDiscountReason: true,
+  prRecipient: true,
   total: true,
   paymentMethod: true,
   cashAmount: true,
@@ -84,6 +89,11 @@ export type CreateSaleWithItemsInput = {
   membershipDiscountWaivedPercent: Prisma.Decimal;
   membershipDiscountWaivedAmount: Prisma.Decimal;
   membershipDiscountWaivedReason?: string;
+  manualDiscountKind?: 'discount' | 'pr';
+  manualDiscountPercent?: Prisma.Decimal;
+  manualDiscountAmount?: Prisma.Decimal;
+  manualDiscountReason?: string;
+  prRecipient?: string;
   total: Prisma.Decimal;
   items: CreateSaleItemInput[];
 };
@@ -160,6 +170,13 @@ export function createSaleWithItems(
       membershipDiscountWaivedPercent: input.membershipDiscountWaivedPercent,
       membershipDiscountWaivedAmount: input.membershipDiscountWaivedAmount,
       ...(input.membershipDiscountWaivedReason ? { membershipDiscountWaivedReason: input.membershipDiscountWaivedReason } : {}),
+      ...(input.manualDiscountKind ? {
+        manualDiscountKind: input.manualDiscountKind,
+        manualDiscountPercent: input.manualDiscountPercent ?? new Prisma.Decimal(0),
+        manualDiscountAmount: input.manualDiscountAmount ?? new Prisma.Decimal(0),
+        ...(input.manualDiscountReason ? { manualDiscountReason: input.manualDiscountReason } : {}),
+        ...(input.prRecipient ? { prRecipient: input.prRecipient } : {}),
+      } : {}),
       total: input.total,
       items: {
         create: input.items.map((item) => ({

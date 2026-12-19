@@ -39,7 +39,12 @@ function boundaries(query: DashboardSalesQuery) {
 
 export async function sales(query: DashboardSalesQuery) {
   const { label, start, end } = boundaries(query);
-  const [aggregate, products] = await Promise.all([dashboardRepository.aggregateSales(start, end), dashboardRepository.aggregateProductSales(start, end)]);
+  const [aggregate, products, giveaways, discounts] = await Promise.all([
+    dashboardRepository.aggregateSales(start, end),
+    dashboardRepository.aggregateProductSales(start, end),
+    dashboardRepository.aggregateGiveaways(start, end),
+    dashboardRepository.aggregateDiscounts(start, end),
+  ]);
   const total = aggregate.webTotal.plus(aggregate.posTotal);
   const byName = new Map<string, { productName: string; productImageUrl: string | null; posUnits: number; webUnits: number; posRevenue: Prisma.Decimal; webRevenue: Prisma.Decimal }>();
   for (const [source, rows] of [['web', products.web], ['pos', products.pos]] as const) for (const row of rows) {
@@ -56,12 +61,25 @@ export async function sales(query: DashboardSalesQuery) {
     posSales: Number(aggregate.posTotal.toFixed(2)),
     orderCount: aggregate.webCount,
     saleCount: aggregate.posCount,
-    unitsSold: topProducts.reduce((sum, row) => sum + row.units, 0),
+    unitsSold: [...byName.values()].reduce((sum, row) => sum + row.posUnits + row.webUnits, 0),
     topProducts,
+    // PR giveaways: free at the till, so not in sales or units sold.
+    prGiveaways: { sales: giveaways.sales, units: giveaways.units, value: Number(giveaways.value.toFixed(2)) },
+    discounts: { manualSales: discounts.sales, manual: Number(discounts.manual.toFixed(2)), member: Number(discounts.member.toFixed(2)) },
   };
 }
 
 export async function lowStock(threshold: number, includeDrafts = false) {
   const variants = await dashboardRepository.findLowStock(threshold, includeDrafts);
   return { threshold, count: variants.length, data: variants };
+}
+
+/** What the stock on hand is worth at today's selling prices. */
+export async function stockValue() {
+  const rows = await dashboardRepository.stockValue();
+  const pick = (status: string) => rows.find((row) => row.status === status);
+  const part = (row: (typeof rows)[number] | undefined) => ({ units: Number(row?.units ?? 0n), value: Number((row?.value ?? new Prisma.Decimal(0)).toFixed(2)), variants: Number(row?.variants ?? 0n) });
+  const live = part(pick('active'));
+  const draft = part(pick('draft'));
+  return { value: Number((live.value + draft.value).toFixed(2)), units: live.units + draft.units, live, draft };
 }

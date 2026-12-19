@@ -9,3 +9,6 @@ export const sales: RequestHandler = async (request, response) => {
 export const lowStock: RequestHandler = async (request, response) => {
   response.status(200).json(await dashboardService.lowStock(validatedQuery<LowStockQuery>(request).threshold, validatedQuery<LowStockQuery>(request).includeDrafts));
 };
+export const stockValue: RequestHandler = async (_request, response) => {
+  response.status(200).json(await dashboardService.stockValue());
+};

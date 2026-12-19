@@ -7,3 +7,4 @@ export const dashboardRouter = Router();
 
 dashboardRouter.get('/sales', validateRequest({ query: dashboardSalesQuerySchema }), dashboardController.sales);
 dashboardRouter.get('/low-stock', validateRequest({ query: lowStockQuerySchema }), dashboardController.lowStock);
+dashboardRouter.get('/stock-value', dashboardController.stockValue);

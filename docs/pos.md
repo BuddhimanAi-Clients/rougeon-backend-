@@ -234,3 +234,22 @@ GET  /api/v1/pos/membership-tiers                 active tiers
 ```
 
 A sale can carry `customerProfileId`; the server then applies that member's tier discount (see above) and adds the sale to their yearly spend.
+
+## Manual discounts and PR giveaways (December 2026)
+
+`POST /api/v1/pos/sales` takes an optional `manualDiscount` (live sales only; offline sales cannot carry one):
+
+```json
+{ "kind": "discount", "percent": "15", "reason": "Loyal customer" }
+{ "kind": "discount", "amount": "500.00", "reason": "Small stain" }
+{ "kind": "pr", "recipient": "@everest.styles", "reason": "Influencer seeding" }
+```
+
+- `discount`: exactly one of `percent` (0–100) or `amount`. It comes off what is left after the member discount;
+  an amount larger than that answers `422 POS_DISCOUNT_TOO_LARGE`. Membership accrues on the paid total.
+- `pr`: the ticket is free (100%). `recipient` is required, a customer is optional, `split` is refused, the payment
+  is stored as cash 0. No member discount, no membership accrual, no receipt email. Stock leaves with
+  inventory reason `pr_giveaway`, and the admin overview reports it apart from sales.
+- `reason` (3–300 characters) is always required and is kept with the sale and the cashier's name.
+- Sales and receipts return `manualDiscountKind`, `manualDiscountPercent`, `manualDiscountAmount`,
+  `manualDiscountReason`, `prRecipient`; the receipt has `manualDiscount {kind, percent, amount, recipient}`.

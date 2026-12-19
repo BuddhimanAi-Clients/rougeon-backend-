@@ -176,6 +176,8 @@ export function posReceiptEmail(input: {
   membershipDiscountPercent: Money;
   tierName: string | null;
   discountWaived: boolean;
+  manualDiscount?: Money;
+  manualDiscountLabel?: string | null;
   total: Money;
   eligibleNetSpend: Money;
   newlyUnlockedTier: string | null;
@@ -183,6 +185,7 @@ export function posReceiptEmail(input: {
   const hasDiscount = Number(input.merchandiseDiscount.toFixed(2)) > 0;
   const rows: BillRow[] = [{ label: 'Subtotal', value: formatMoney(input.subtotal) }];
   if (hasDiscount) rows.push({ label: `Member discount${input.tierName ? ` (${input.tierName} ${formatPercent(input.membershipDiscountPercent)})` : ''}`, value: `-${formatMoney(input.merchandiseDiscount)}` });
+  if (input.manualDiscount && Number(input.manualDiscount.toFixed(2)) > 0) rows.push({ label: input.manualDiscountLabel ?? 'Discount', value: `-${formatMoney(input.manualDiscount)}` });
   rows.push({ label: 'Total paid', value: formatMoney(input.total), strong: true }, ...savingsRow(input.items));
   const payment = input.paymentMethod === 'split' && input.cashAmount && input.qrAmount
     ? `QR ${formatMoney(input.qrAmount)} + Cash ${formatMoney(input.cashAmount)}`

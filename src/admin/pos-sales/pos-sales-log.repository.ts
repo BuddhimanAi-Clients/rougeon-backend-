@@ -12,6 +12,7 @@ function saleWhere(query: ListPosSalesQuery): Prisma.PosSaleWhereInput {
   return {
     ...(query.staffId ? { staffId: query.staffId } : {}),
     ...(query.paymentMethod ? { paymentMethod: query.paymentMethod } : {}),
+    ...(query.kind ? { manualDiscountKind: query.kind } : {}),
     ...(query.needsReview !== undefined
       ? { needsReview: query.needsReview }
       : {}),

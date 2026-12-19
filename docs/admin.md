@@ -117,6 +117,7 @@ GET /api/v1/admin/dashboards/sales?range=month
 GET /api/v1/admin/dashboards/sales?date=2026-08-10
 GET /api/v1/admin/dashboards/sales?from=2026-08-01&to=2026-08-10
 
+GET /api/v1/admin/dashboards/stock-value   (units on hand × selling price; live and draft split, archived left out)
 GET /api/v1/admin/dashboards/low-stock?threshold=10 (?includeDrafts=true also lists draft products, used by the Stock page)
 ```
 Sales response breaks out web vs. POS separately, not just a combined total:
@@ -428,3 +429,11 @@ GET    /payments?supplierId=   POST /payments   DELETE /payments/:id
 ```
 
 Accepting more than the supplier still owes returns `422 OVER_RECEIPT` unless `allowOverReceipt` is true.
+
+## PR giveaways and manual discounts (December 2026)
+
+- `GET /admin/dashboards/sales` leaves PR giveaways out of `totalSales`, `saleCount`, `unitsSold` and best sellers, and adds
+  `prGiveaways {sales, units, value}` (value at selling price) and `discounts {manualSales, manual, member}`.
+- `GET /admin/dashboards/stock-value` answers `{value, units, live:{units,value,variants}, draft:{...}}`.
+- `GET /admin/pos-sales?kind=pr|discount` lists PR giveaways or sales with a manual discount.
+- Stock taken out by a giveaway is logged with reason `pr_giveaway`.

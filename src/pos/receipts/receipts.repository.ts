@@ -21,6 +21,10 @@ export function getReceiptBySaleIdAndStaffId(
       membershipDiscountPercent: true,
       membershipTierSnapshot: true,
       membershipDiscountWaived: true,
+      manualDiscountKind: true,
+      manualDiscountPercent: true,
+      manualDiscountAmount: true,
+      prRecipient: true,
       total: true,
       customerProfile: { select: { fullName: true, normalizedPhone: true } },
       items: {

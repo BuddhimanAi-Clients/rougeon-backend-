@@ -39,6 +39,38 @@ export function refineSplitPayment(
   }
 }
 
+/**
+ * A discount the cashier chooses at the till.
+ * discount: a percentage or a fixed amount off, with a reason.
+ * pr: the goods are given away free (PR, influencer seeding, gifts); the
+ * recipient is recorded and the stock leaves as a PR giveaway.
+ */
+export const manualDiscountSchema = z
+  .object({
+    kind: z.enum(['discount', 'pr']),
+    percent: z.string().regex(/^\d{1,3}(?:\.\d{1,2})?$/, 'Must be a percentage with at most two decimal places').optional(),
+    amount: splitAmountSchema.optional(),
+    reason: z.string().trim().min(3, 'Give a reason of at least 3 characters').max(300),
+    recipient: z.string().trim().min(2).max(120).optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.kind === 'pr') {
+      if (!value.recipient) context.addIssue({ code: 'custom', path: ['recipient'], message: 'Enter who the PR items are for' });
+      if (value.percent !== undefined || value.amount !== undefined) context.addIssue({ code: 'custom', path: ['kind'], message: 'A PR giveaway is always 100% off' });
+      return;
+    }
+    if ((value.percent === undefined) === (value.amount === undefined)) {
+      context.addIssue({ code: 'custom', path: ['percent'], message: 'Give either a percentage or an amount' });
+    }
+    if (value.percent !== undefined && !(Number(value.percent) > 0 && Number(value.percent) <= 100)) {
+      context.addIssue({ code: 'custom', path: ['percent'], message: 'The percentage must be more than 0 and at most 100' });
+    }
+    if (value.amount !== undefined && !(Number(value.amount) > 0)) {
+      context.addIssue({ code: 'custom', path: ['amount'], message: 'The amount must be more than zero' });
+    }
+    if (value.recipient !== undefined) context.addIssue({ code: 'custom', path: ['recipient'], message: 'A recipient is only recorded for PR giveaways' });
+  });
+
 export const saleIdParamsSchema = z.object({
   id: z.string().trim().min(1).max(128),
 });
@@ -48,7 +80,8 @@ export const createSaleBodySchema = z
     items: z.array(saleItemSchema).min(1).max(MAX_POS_SALE_ITEMS),
     paymentMethod: posPaymentMethodSchema,
     split: splitPaymentSchema.optional(),
-    customerProfileId: z.string().trim().min(1).max(128),
+    // Required for a sale; optional for a PR giveaway to someone who is not a member.
+    customerProfileId: z.string().trim().min(1).max(128).optional(),
     // The subtotal on the cashier's screen, so a sale that starts or ends
     // mid-ticket never changes the amount after the customer has paid.
     expectedSubtotal: splitAmountSchema.optional(),
@@ -57,9 +90,16 @@ export const createSaleBodySchema = z
     // who did it and why; it can never be used to grant a discount.
     applyMembershipDiscount: z.boolean().default(true),
     discountWaiverReason: z.string().trim().min(3).max(300).optional(),
+    manualDiscount: manualDiscountSchema.optional(),
   })
   .superRefine((value, context) => {
     refineSplitPayment(value, context);
+    if (!value.customerProfileId && value.manualDiscount?.kind !== 'pr') {
+      context.addIssue({ code: 'custom', path: ['customerProfileId'], message: 'Select a customer for this sale' });
+    }
+    if (value.manualDiscount?.kind === 'pr' && value.paymentMethod === 'split') {
+      context.addIssue({ code: 'custom', path: ['paymentMethod'], message: 'A PR giveaway takes no payment' });
+    }
     if (!value.applyMembershipDiscount && !value.discountWaiverReason) {
       context.addIssue({
         code: 'custom',

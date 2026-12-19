@@ -37,11 +37,40 @@ export type CreateSaleInput = {
   }[];
   paymentMethod: PosPaymentMethod;
   split?: SplitInput | undefined;
-  customerProfileId?: string;
+  customerProfileId?: string | undefined;
   applyMembershipDiscount?: boolean;
   discountWaiverReason?: string | undefined;
   expectedSubtotal?: string | undefined;
+  manualDiscount?: ManualDiscountInput | undefined;
 };
+
+export type ManualDiscountInput = {
+  kind: 'discount' | 'pr';
+  percent?: string | undefined;
+  amount?: string | undefined;
+  reason: string;
+  recipient?: string | undefined;
+};
+
+/**
+ * Money taken off at the till after any member discount. A percentage is of
+ * what is left after the member discount; an amount may not exceed it. A PR
+ * giveaway takes everything off.
+ */
+export function manualDiscountFor(input: ManualDiscountInput | undefined, afterMember: Prisma.Decimal) {
+  const zero = new Prisma.Decimal(0);
+  if (!input) return { percent: zero, amount: zero };
+  if (input.kind === 'pr') return { percent: new Prisma.Decimal(100), amount: afterMember };
+  if (input.percent !== undefined) {
+    const percent = new Prisma.Decimal(input.percent);
+    return { percent, amount: afterMember.mul(percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP) };
+  }
+  const amount = new Prisma.Decimal(input.amount ?? 0);
+  if (amount.gt(afterMember)) {
+    throw new AppError(422, 'POS_DISCOUNT_TOO_LARGE', `The discount is more than the ticket total of Rs. ${afterMember.toFixed(2)}.`);
+  }
+  return { percent: afterMember.isZero() ? zero : amount.mul(100).div(afterMember).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP), amount };
+}
 
 export type CreateOfflineSaleInput = CreateSaleInput & {
   clientSaleId: string;
@@ -107,6 +136,8 @@ function serializeSale(sale: StoredSale) {
     membershipDiscountPercent: sale.membershipDiscountPercent.toFixed(2),
     membershipDiscountWaivedPercent: sale.membershipDiscountWaivedPercent.toFixed(2),
     membershipDiscountWaivedAmount: sale.membershipDiscountWaivedAmount.toFixed(2),
+    manualDiscountPercent: sale.manualDiscountPercent.toFixed(2),
+    manualDiscountAmount: sale.manualDiscountAmount.toFixed(2),
     total: sale.total.toFixed(2),
     cashAmount: sale.cashAmount.toFixed(2),
     qrAmount: sale.qrAmount.toFixed(2),
@@ -248,10 +279,16 @@ async function createSaleWithInventoryPolicy(
       const customer = input.customerProfileId
         ? await transaction.customerProfile.findFirst({ where: { id: input.customerProfileId, state: 'active', normalizedPhone: { not: null }, normalizedEmail: { not: null }, birthDate: { not: null }, preferredCalendar: { not: null } } })
         : null;
-      if (!offlineInput && !customer) {
+      const manual = offlineInput ? undefined : input.manualDiscount;
+      const isPr = manual?.kind === 'pr';
+      if (input.customerProfileId && !customer) {
+        throw new AppError(422, 'POS_CUSTOMER_REQUIRED', 'That customer profile is not complete or active. Select another customer.');
+      }
+      if (!offlineInput && !customer && !isPr) {
         throw new AppError(422, 'POS_CUSTOMER_REQUIRED', 'Select or create a customer before completing this sale');
       }
-      const membership = customer ? await quoteMembership(transaction, customer.id, offlineInput?.occurredAt ?? new Date()) : null;
+      // A PR giveaway is free, so membership neither discounts nor counts it.
+      const membership = customer && !isPr ? await quoteMembership(transaction, customer.id, offlineInput?.occurredAt ?? new Date()) : null;
 
       // An offline ticket gets the prices that applied when it was rung up.
       const sales = await getActiveSales('pos', { at: offlineInput?.occurredAt, client: transaction });
@@ -302,11 +339,13 @@ async function createSaleWithInventoryPolicy(
         throw new AppError(409, 'PRICES_CHANGED', 'A sale has just started or ended. Check the new total with the customer before completing.');
       }
       const merchandiseDiscount = applied.discount;
-      const total = subtotal.minus(merchandiseDiscount);
+      const manualDiscount = manualDiscountFor(manual, subtotal.minus(merchandiseDiscount));
+      const total = subtotal.minus(merchandiseDiscount).minus(manualDiscount.amount);
 
       // Offline sales already happened, so a split that does not add up is
       // corrected and flagged instead of being refused.
-      const payment = resolvePosPayment(input.paymentMethod, total, input.split, { lenient: Boolean(offlineInput) });
+      const paymentMethod: PosPaymentMethod = isPr ? 'cash' : input.paymentMethod;
+      const payment = resolvePosPayment(paymentMethod, total, isPr ? undefined : input.split, { lenient: Boolean(offlineInput) });
 
       const tierSnapshot = membership?.tier ? membershipSnapshot(membership.tier) : null;
       const createdSale = await createSaleWithItems(transaction, {
@@ -316,7 +355,7 @@ async function createSaleWithInventoryPolicy(
         cashierName: staff.name,
         ...(offlineInput ? { occurredAt: offlineInput.occurredAt } : {}),
         saleNumber,
-        paymentMethod: input.paymentMethod,
+        paymentMethod,
         cashAmount: payment.cashAmount,
         qrAmount: payment.qrAmount,
         subtotal,
@@ -327,6 +366,13 @@ async function createSaleWithInventoryPolicy(
         membershipDiscountWaivedPercent: discountWaived ? entitledPercent : zero,
         membershipDiscountWaivedAmount: discountWaived ? entitled.discount : zero,
         ...(discountWaived && input.discountWaiverReason ? { membershipDiscountWaivedReason: input.discountWaiverReason } : {}),
+        ...(manual ? {
+          manualDiscountKind: manual.kind,
+          manualDiscountPercent: manualDiscount.percent,
+          manualDiscountAmount: manualDiscount.amount,
+          manualDiscountReason: manual.reason,
+          ...(isPr && manual.recipient ? { prRecipient: manual.recipient } : {}),
+        } : {}),
         total,
         items: saleItems,
       });
@@ -342,7 +388,7 @@ async function createSaleWithInventoryPolicy(
           transaction,
           variantId: item.variantId,
           changeQty: -item.qty,
-          reason: 'pos_sale',
+          reason: isPr ? 'pr_giveaway' : 'pos_sale',
           source: 'pos',
           referenceId: createdSale.id,
           allowNegative: allowNegativeStock,
@@ -355,7 +401,19 @@ async function createSaleWithInventoryPolicy(
         await markSaleNeedsReview(transaction, createdSale.id);
       }
 
-      if (input.paymentMethod === 'split') {
+      if (manual) {
+        logger.info(isPr ? 'POS PR giveaway recorded' : 'POS manual discount given', {
+          saleId: createdSale.id,
+          saleNumber: createdSale.saleNumber,
+          staffId,
+          percent: manualDiscount.percent.toFixed(2),
+          amount: manualDiscount.amount.toFixed(2),
+          recipient: manual.recipient,
+          reason: manual.reason,
+        });
+      }
+
+      if (paymentMethod === 'split') {
         logger.info('POS sale paid by split payment', {
           saleId: createdSale.id,
           saleNumber: createdSale.saleNumber,
@@ -381,14 +439,14 @@ async function createSaleWithInventoryPolicy(
         });
       }
 
-      if (customer) {
+      if (customer && !isPr) {
         const accrual = await accrueMembership({ transaction, customerProfileId: customer.id, source: MembershipAccrualSource.pos_sale, posSaleId: createdSale.id, netMerchandiseAmount: total, now: offlineInput?.occurredAt ?? new Date() });
         const email = posReceiptEmail({
           customerName: customer.fullName,
           saleNumber: createdSale.saleNumber,
           createdAt: createdSale.createdAt,
           cashierName: staff.name,
-          paymentMethod: input.paymentMethod,
+          paymentMethod,
           cashAmount: payment.cashAmount,
           qrAmount: payment.qrAmount,
           items: saleItems.map((item) => ({ ...item, lineTotal: item.price.mul(item.qty) })),
@@ -397,6 +455,8 @@ async function createSaleWithInventoryPolicy(
           membershipDiscountPercent: appliedPercent,
           tierName: membership?.tier?.name ?? null,
           discountWaived,
+          manualDiscount: manualDiscount.amount,
+          manualDiscountLabel: manual ? `Discount (${manualDiscount.percent.toFixed(0)}%)` : null,
           total,
           eligibleNetSpend: accrual.membership.eligibleNetSpend,
           newlyUnlockedTier: accrual.newlyUnlocked?.name ?? null,

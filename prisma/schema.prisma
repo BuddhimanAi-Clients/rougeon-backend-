@@ -30,6 +30,8 @@ enum InventoryReason {
   // Defective units sent back to the supplier out of sellable stock, or a
   // voided delivery taken back out.
   supplier_return
+  // Stock given away free at the POS (PR, influencer seeding, gifts).
+  pr_giveaway
 }
 
 enum InventorySource {
@@ -69,6 +71,13 @@ enum PosPaymentMethod {
   cash
   qr
   split
+}
+
+// A discount the cashier chose at the till, on top of any member discount.
+// pr: the goods are given away free (100%) for PR, seeding or gifts.
+enum PosManualDiscountKind {
+  discount
+  pr
 }
 
 // Refunds are completed manually by staff (there is no payment-provider payout API).
@@ -680,6 +689,14 @@ model PosSale {
   membershipDiscountWaivedPercent Decimal @default(0) @db.Decimal(5, 2)
   membershipDiscountWaivedAmount Decimal @default(0) @db.Decimal(12, 2)
   membershipDiscountWaivedReason String? @db.Text
+  // Manual discount chosen at the till, after any member discount. The
+  // acting staff member and time are the sale's staffId and createdAt.
+  manualDiscountKind    PosManualDiscountKind?
+  manualDiscountPercent Decimal @default(0) @db.Decimal(5, 2)
+  manualDiscountAmount  Decimal @default(0) @db.Decimal(12, 2)
+  manualDiscountReason  String? @db.Text
+  // Who received a PR giveaway (person, page or outlet).
+  prRecipient           String?
   total         Decimal          @db.Decimal(12, 2)
   paymentMethod PosPaymentMethod
   // How the total was paid. A single-method sale has the whole total in one
@@ -698,6 +715,7 @@ model PosSale {
   @@index([customerProfileId])
   @@index([needsReview])
   @@index([membershipDiscountWaived])
+  @@index([manualDiscountKind])
   @@index([createdAt])
   @@map("pos_sales")
 }

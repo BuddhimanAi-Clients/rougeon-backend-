@@ -14,7 +14,8 @@ This supersedes the original PRD schema in the ways noted in the last section. T
 |---|---|
 | `UserRole` | `customer`, `cashier`, `admin` |
 | `ProductStatus` | `draft`, `active`, `archived` |
-| `InventoryReason` | `web_order`, `pos_sale`, `restock`, `adjustment`, `initial_stock`, `purchase_receipt`, `supplier_return` |
+| `InventoryReason` | `web_order`, `pos_sale`, `restock`, `adjustment`, `initial_stock`, `purchase_receipt`, `supplier_return`, `pr_giveaway` |
+| `PosManualDiscountKind` | `discount`, `pr` |
 | `InventorySource` | `website`, `pos`, `admin` |
 | `OrderStatus` | `pending`, `confirmed`, `packed`, `shipped`, `delivered`, `cancelled` |
 | `WebPaymentMethod` | `qr`, `cod` |
@@ -464,6 +465,10 @@ In-store sales, created with their items in one transaction. Unique on `(staffId
 | membershipDiscountWaived | boolean | cashier withheld a discount the customer qualified for |
 | membershipDiscountWaivedPercent, membershipDiscountWaivedAmount | decimal | |
 | membershipDiscountWaivedReason | text, nullable | required when waived |
+| manualDiscountKind | enum `PosManualDiscountKind`, nullable, indexed | `discount` (cashier discount) or `pr` (free PR giveaway) |
+| manualDiscountPercent, manualDiscountAmount | decimal | taken off after the member discount; PR is 100% of the subtotal |
+| manualDiscountReason | text, nullable | required with a manual discount |
+| prRecipient | string, nullable | who got a PR giveaway |
 | total | decimal | |
 | paymentMethod | enum `PosPaymentMethod` | `cash`, `qr` or `split` |
 | cashAmount, qrAmount | decimal | always add up to `total` |

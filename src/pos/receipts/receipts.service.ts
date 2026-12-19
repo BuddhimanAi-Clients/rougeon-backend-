@@ -45,6 +45,9 @@ export async function getReceiptForStaff(
       tierName,
       waived: receipt.membershipDiscountWaived,
     },
+    manualDiscount: receipt.manualDiscountKind
+      ? { kind: receipt.manualDiscountKind, percent: receipt.manualDiscountPercent.toFixed(2), amount: receipt.manualDiscountAmount.toFixed(2), recipient: receipt.prRecipient }
+      : null,
     total: receipt.total.toFixed(2),
     paymentMethod: receipt.paymentMethod,
     cashAmount: receipt.cashAmount.toFixed(2),
