@@ -32,6 +32,7 @@ export function createVariant(
       size: input.size,
       color: input.color,
       price: new Prisma.Decimal(input.price),
+      ...(input.costPrice ? { costPrice: new Prisma.Decimal(input.costPrice) } : {}),
       stockQty: 0,
     },
   });
@@ -54,6 +55,7 @@ export function updateVariant(id: string, input: UpdateVariantBody) {
   if (input.size !== undefined) data.size = input.size;
   if (input.color !== undefined) data.color = input.color;
   if (input.price !== undefined) data.price = new Prisma.Decimal(input.price);
+  if (input.costPrice !== undefined) data.costPrice = input.costPrice === null ? null : new Prisma.Decimal(input.costPrice);
   return prisma.productVariant.update({ where: { id }, data, include: { product: true } });
 }
 

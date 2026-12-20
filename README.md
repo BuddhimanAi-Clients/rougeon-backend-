@@ -154,6 +154,7 @@ All Admin routes are mounted under `/api/v1/admin` and require an authenticated
 - `/payment-settings` — QR image/history management; exactly one configuration is active
 - `/pos-sales` — read-only POS sale reporting
 - `/dashboards` — Website/POS sales totals and low-stock reporting
+- `/reports` — business report for any period (sales, profit, stock, buying) as JSON, and `/reports/export` as an Excel file
 - `/customers` — customer directory, membership details and birthdays
 - `/membership-tiers` — membership tiers with version history
 - `/sale-campaigns` — sales and offers: percentage, products, schedule, pause and end

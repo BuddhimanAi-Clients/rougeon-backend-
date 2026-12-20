@@ -417,6 +417,9 @@ model ProductVariant {
   size          String
   color         String
   price         Decimal        @db.Decimal(12, 2)
+  // What one unit costs the brand, typed by an admin. Reports use the landed
+  // cost of factory deliveries first and fall back to this.
+  costPrice     Decimal?       @db.Decimal(12, 2)
   stockQty      Int
   // Set when Admin removes the variant: hidden from selling, history kept.
   archivedAt    DateTime?

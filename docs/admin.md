@@ -89,6 +89,8 @@ POST   /api/v1/admin/variants/:variantId/restore   bring a removed variant back
 
 A removed variant has `archivedAt` set. It is left out of the Website and POS catalogue, carts, wishlists, checkout, live POS sales and low-stock alerts. Its stock, orders, sales and inventory log are untouched, and an offline POS sale rung up before it was removed still syncs. `DELETE` answers `data.result` = `archived` or `deleted`. Adding the same colour and size again answers `409 VARIANT_REMOVED`; restore it instead.
 
+`costPrice` (optional, rupees, or `null` to clear) is what one piece costs the brand. Reports use it for profit only when no factory delivery for that variant is recorded in Purchasing; a recorded delivery's landed cost always wins.
+
 ### Stock actions
 ```
 PATCH /api/v1/admin/stock/:variantId/restock     increment stock (reason: restock)
@@ -127,6 +129,20 @@ GET /api/v1/admin/dashboards/sales?from=2026-08-01&to=2026-08-10
 GET /api/v1/admin/dashboards/stock-value   (units on hand × selling price; live and draft split, archived left out)
 GET /api/v1/admin/dashboards/low-stock?threshold=10 (?includeDrafts=true also lists draft products, used by the Stock page)
 ```
+### Reports
+```
+GET /api/v1/admin/reports?from=2026-12-01&to=2026-12-21          figures for the Reports page (JSON)
+GET /api/v1/admin/reports/export?from=2026-12-01&to=2026-12-21   the same period as an Excel file (.xlsx)
+```
+`from` and `to` are Nepal calendar days, `from <= to`, at most 1100 days. Code in `src/admin/reports/`: `report.data.ts` reads the period, `report.service.ts` works out the figures, `report.workbook.ts` writes the Excel file.
+
+- **Sales** are counted the way the dashboard counts them, with one difference: a website order counts in full (goods after discounts, delivery left out) on the day its first payment was verified, so a COD order counts its whole value, not just the advance. Orders cancelled since are left out. POS sales count when rung up; PR giveaways are not sales and are listed apart, at cost.
+- **Cost** of a piece is the average landed cost (factory price plus freight, duty and other costs, spread by value) of the non-voided deliveries received before the period ends; without one, the variant's `costPrice`; without that, "missing". Missing-cost sales are left out of profit, and `summary.costCoverage` says what share of sales had a cost.
+- **Comparison**: the JSON carries `previousPeriod` with its summary. A month from the 1st is compared with the same days of the month before, a year from 1 January with the same dates a year before, anything else with the same number of days just before.
+- **Stock** at the start and end of the period is worked back from today's stock and the inventory log. Days of stock left = stock now ÷ pieces sold per day in the period; under 14 days is "running out"; the reorder hint is the pieces needed for 60 days at that pace.
+- The chart series is per day up to 92 days, per month beyond.
+- The Excel file has: Summary (with the period before), By day, By month, Weekdays and hours, Products, Categories, Stock and reorder (each colour and size), Sales lines, Website orders, POS sales, Payments, Staff, Customers, Factory deliveries, Supplier payments, PR giveaways, Stock log, Cancellations and refunds, and How to read this.
+
 Sales response breaks out web vs. POS separately, not just a combined total:
 ```json
 {
