@@ -135,7 +135,7 @@ Both channels ultimately call the same `incrementStock()` / `decrementStock()` f
 
 ## Launch reset
 
-`npm run reset:launch` clears the data made while testing and keeps the catalogue. Run it once, before launch.
+`npm run reset:launch` clears the data made while testing and keeps the catalogue. Run it once, before launch, from the backend folder on the server itself (the production database is not reachable from outside). `tsx` is a regular dependency, so the same command works on the server without dev packages.
 
 **Kept:** categories, products, variants, product photos, website photos, text and theme, the payment QR, membership tiers, and staff (admin and cashier) logins and sessions.
 **Emptied:** customer accounts (with their sessions, addresses, carts, wishlists, membership profiles and spending), guest carts, orders, payments, shipments, POS sales, offers, the stock log, product imports, purchasing records, queued emails and verification codes.
