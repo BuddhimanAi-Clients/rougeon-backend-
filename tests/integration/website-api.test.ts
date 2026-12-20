@@ -134,9 +134,25 @@ test('complete implemented Website API contract', async (context) => {
   const secondaryVariant = activeProduct.variants[1]!;
 
   await context.test('public categories and Product catalog', async () => {
+    // Only categories with a live product are listed; a parent stays when a
+    // subcategory has one.
+    await prisma.category.create({ data: { name: 'Zz Empty', slug: 'zz-empty' } });
+    const drafts = await prisma.category.create({ data: { name: 'Zz Drafts', slug: 'zz-drafts' } });
+    await prisma.product.create({ data: { categoryId: drafts.id, name: 'Draft Only', slug: 'draft-only', description: 'Hidden', images: [], status: ProductStatus.draft, variants: { create: { sku: 'DRAFT-ONLY', size: 'M', color: 'Black', price: '10.00', stockQty: 1 } } } });
+    const noSizes = await prisma.category.create({ data: { name: 'Zz No Sizes', slug: 'zz-no-sizes' } });
+    await prisma.product.create({ data: { categoryId: noSizes.id, name: 'No Sizes', slug: 'no-sizes-live', description: 'Live but nothing to buy', images: [], status: ProductStatus.active } });
+    const outer = await prisma.category.create({ data: { name: 'Outerwear', slug: 'outerwear' } });
+    const shells = await prisma.category.create({ data: { name: 'Shells', slug: 'shells', parentId: outer.id } });
+    await prisma.category.create({ data: { name: 'Vests', slug: 'vests', parentId: outer.id } });
+    await prisma.product.create({ data: { categoryId: shells.id, name: 'Shell Jacket', slug: 'shell-jacket', description: 'Sold out but listed', images: [], status: ProductStatus.active, variants: { create: { sku: 'SHELL-M', size: 'M', color: 'Black', price: '10.00', stockQty: 0 } } } });
+
     const categories = await api('/api/v1/categories');
     assert.equal(categories.status, 200);
-    assert.equal(categories.body.data[0].slug, 'clothing');
+    assert.deepEqual(categories.body.data.map((row: { slug: string }) => row.slug), ['clothing', 'outerwear']);
+    assert.deepEqual(categories.body.data[1].children.map((row: { slug: string }) => row.slug), ['shells']);
+    await prisma.product.deleteMany({ where: { slug: { in: ['draft-only', 'no-sizes-live', 'shell-jacket'] } } });
+    await prisma.category.deleteMany({ where: { slug: { in: ['zz-empty', 'zz-drafts', 'zz-no-sizes', 'shells', 'vests'] } } });
+    await prisma.category.deleteMany({ where: { slug: 'outerwear' } });
 
     const products = await api('/api/v1/products?sort=price_asc&page=1&limit=10');
     assert.equal(products.status, 200);

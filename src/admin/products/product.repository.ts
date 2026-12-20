@@ -119,7 +119,7 @@ export function removeProductImage(productId: string, imageId: string) {
 export function findForStatusChange(ids: string[]) {
   return prisma.product.findMany({
     where: { id: { in: ids } },
-    select: { id: true, name: true, status: true, images: true, _count: { select: { media: true } }, variants: { where: { archivedAt: null }, select: { stockQty: true } } },
+    select: { id: true, name: true, status: true, images: true, media: { select: { color: true } }, variants: { where: { archivedAt: null }, select: { stockQty: true, color: true } } },
   });
 }
 

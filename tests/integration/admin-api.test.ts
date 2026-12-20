@@ -353,6 +353,63 @@ test('complete Admin API contract', async (context) => {
     });
   }
 
+  await context.test('a product goes live only with a photo for every colour', async () => {
+    const product = (path: string) => `/api/v1/admin/products${path}`;
+    const create = await api(product(''), {
+      method: 'POST', cookie: admin.cookie,
+      body: { categoryId: childCategoryId, name: 'Photo Rule Tee', description: 'Needs photos', status: 'active' },
+    });
+    assert.equal(create.status, 422);
+    assert.equal(create.body.error.code, 'PRODUCT_PHOTOS_REQUIRED');
+
+    const draft = await api(product(''), {
+      method: 'POST', cookie: admin.cookie,
+      body: { categoryId: childCategoryId, name: 'Photo Rule Tee', description: 'Needs photos', status: 'draft' },
+    });
+    assert.equal(draft.status, 201);
+    const id = draft.body.data.id as string;
+    for (const [color, size] of [['Black', 'M'], ['Red', 'M']]) {
+      assert.equal((await api(product(`/${id}/variants`), { method: 'POST', cookie: admin.cookie, body: { size, color, price: '100.00' } })).status, 201);
+    }
+    const goLive = () => api(product(`/${id}`), { method: 'PATCH', cookie: admin.cookie, body: { status: 'active' } });
+    const bulkLive = () => api(product('/status'), { method: 'PATCH', cookie: admin.cookie, body: { ids: [id], status: 'active' } });
+
+    // No photos at all
+    assert.equal((await goLive()).status, 422);
+    let bulk = await bulkLive();
+    assert.equal(bulk.body.data.updated, 0);
+    assert.deepEqual(bulk.body.data.skipped.map((entry: { reason: string }) => entry.reason), ['has no photos']);
+
+    // A Black photo only: Red is still missing
+    const black = await prisma.productImage.create({ data: { productId: id, publicUrl: 'https://example.com/black.png', sortOrder: 0, color: 'Black' } });
+    const partly = await goLive();
+    assert.equal(partly.status, 422);
+    assert.match(partly.body.error.message, /no photo for Red/);
+    bulk = await bulkLive();
+    assert.deepEqual(bulk.body.data.skipped.map((entry: { reason: string }) => entry.reason), ['has no photo for Red']);
+    assert.equal((await prisma.product.findUniqueOrThrow({ where: { id } })).status, ProductStatus.draft);
+
+    // A Red photo too: it can go live
+    const red = await prisma.productImage.create({ data: { productId: id, publicUrl: 'https://example.com/red.png', sortOrder: 1, color: 'Red' } });
+    assert.equal((await goLive()).status, 200);
+
+    // While live, a colour cannot lose its last photo, by removal or by relabelling
+    const removed = await api(product(`/${id}/images/${red.id}`), { method: 'DELETE', cookie: admin.cookie });
+    assert.equal(removed.status, 409);
+    assert.equal(removed.body.error.code, 'PRODUCT_PHOTOS_REQUIRED');
+    assert.equal((await api(product(`/${id}/images/${red.id}`), { method: 'PATCH', cookie: admin.cookie, body: { color: 'Black' } })).status, 409);
+    // A general photo covers every colour, so then the Red one may go
+    await prisma.productImage.create({ data: { productId: id, publicUrl: 'https://example.com/all.png', sortOrder: 2, color: null } });
+    assert.equal((await api(product(`/${id}/images/${red.id}`), { method: 'DELETE', cookie: admin.cookie })).status, 204);
+    assert.equal(await prisma.productImage.count({ where: { productId: id } }), 2);
+    assert.ok(black.id);
+
+    // A product that is already live is left alone by bulk Make live
+    bulk = await bulkLive();
+    assert.deepEqual(bulk.body.data.skipped, []);
+    await api(product(`/${id}`), { method: 'DELETE', cookie: admin.cookie });
+  });
+
   await context.test('orders and payment verification', async () => {
     const confirmedOrder = await seedOrder('CONFIRM');
     assert.equal((await api('/api/v1/admin/orders', { cookie: admin.cookie })).status, 200);

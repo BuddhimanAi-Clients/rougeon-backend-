@@ -62,7 +62,7 @@ export async function applyImport(actorId: string, body: ImportBody) {
       categoryIdByKey.set(nameKey(category.name), created.id);
     }
 
-    const products: Array<{ id: string; name: string; created: boolean; photos: ImportPlan['products'][number]['photos'] }> = [];
+    const products: Array<{ id: string; name: string; created: boolean; makeLive: boolean; photos: ImportPlan['products'][number]['photos'] }> = [];
     for (const product of plan.products) {
       let productId = product.existingId;
       if (!productId) {
@@ -75,7 +75,10 @@ export async function applyImport(actorId: string, body: ImportBody) {
             slug: product.slug,
             description: product.description,
             images: [],
-            status: product.status,
+            // Photos are uploaded after this transaction, and a product goes live
+            // only with photos, so it starts as a draft. The Admin app makes it
+            // live once its photos are in (see makeLive below).
+            status: 'draft',
             membershipDiscountEligible: product.membershipDiscountEligible,
           },
         });
@@ -102,7 +105,7 @@ export async function applyImport(actorId: string, body: ImportBody) {
           });
         }
       }
-      products.push({ id: productId, name: product.name, created: !product.existingId, photos: product.photos });
+      products.push({ id: productId, name: product.name, created: !product.existingId, makeLive: !product.existingId && product.status === 'active', photos: product.photos });
     }
 
     const run = await transaction.productImport.create({

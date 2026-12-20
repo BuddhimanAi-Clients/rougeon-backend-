@@ -5,8 +5,16 @@ type PublicCategory = Pick<Category, 'id' | 'name' | 'slug' | 'parentId' | 'imag
   children: PublicCategory[];
 };
 
+/**
+ * The public category tree, without empty categories: a category is listed only
+ * when it, or one of its subcategories, holds a live product. Otherwise a
+ * customer would click it and find nothing.
+ */
 export async function getCategoryTree() {
-  const categories = await categoryRepository.listCategories();
+  const [categories, withLiveProducts] = await Promise.all([
+    categoryRepository.listCategories(),
+    categoryRepository.listCategoryIdsWithLiveProducts(),
+  ]);
   const byId = new Map<string, PublicCategory>(
     categories.map((category) => [category.id, { ...category, children: [] }]),
   );
@@ -22,5 +30,10 @@ export async function getCategoryTree() {
     }
   }
 
-  return roots;
+  const prune = (nodes: PublicCategory[]): PublicCategory[] =>
+    nodes.flatMap((node) => {
+      const children = prune(node.children);
+      return withLiveProducts.has(node.id) || children.length > 0 ? [{ ...node, children }] : [];
+    });
+  return prune(roots);
 }

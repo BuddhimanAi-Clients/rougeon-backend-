@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
 import { paginatedResult } from '../../shared/http/pagination.js';
 import type { CreateProductBody, ListProductsQuery, UpdateProductBody } from './product.schemas.js';
@@ -8,6 +9,45 @@ import { createObjectKey, deleteObject, inspectImage, publicMediaUrl, uploadImag
 
 const MAX_PRODUCT_IMAGES = 20;
 const MAX_PRODUCT_IMAGE_BYTES = 8 * 1024 * 1024;
+
+type PhotoCheck = {
+  images: Prisma.JsonValue;
+  media: Array<{ color: string | null }>;
+  variants: Array<{ color: string; archivedAt?: Date | null }>;
+};
+
+/**
+ * Why a product may not be live yet, or null when it may. A live product needs
+ * a photo, and every colour it is sold in needs one: a photo of that colour, or
+ * a general ("All colours") photo. Products with only old URL photos and no
+ * photo rows count those as general photos.
+ */
+export function missingPhotos(product: PhotoCheck): string | null {
+  if (product.media.length === 0) {
+    return Array.isArray(product.images) && product.images.length > 0 ? null : 'has no photos';
+  }
+  if (product.media.some((image) => image.color === null)) return null;
+  const covered = new Set(product.media.map((image) => nameKey(image.color!)));
+  const colours = [...new Set(product.variants.filter((variant) => !variant.archivedAt).map((variant) => variant.color))];
+  const missing = colours.filter((colour) => !covered.has(nameKey(colour)));
+  return missing.length ? `has no photo for ${missing.join(', ')}` : null;
+}
+
+function requirePhotosToGoLive(name: string, product: PhotoCheck) {
+  const reason = missingPhotos(product);
+  if (reason) {
+    throw new AppError(422, 'PRODUCT_PHOTOS_REQUIRED', `${name} ${reason}. Upload photos first, then make it live.`);
+  }
+}
+
+/** A live product must keep a photo for every colour; move it to draft first. */
+function keepLivePhotos(product: PhotoCheck & { name: string; status: string }, after: PhotoCheck['media']) {
+  if (product.status !== 'active') return;
+  const reason = missingPhotos({ ...product, media: after });
+  if (reason) {
+    throw new AppError(409, 'PRODUCT_PHOTOS_REQUIRED', `${product.name} is live and would then ${reason.replace(/^has/, 'have')}. Move it to draft first, or upload the new photo before removing the old one.`);
+  }
+}
 
 async function requireCategory(categoryId: string) {
   const category = await productRepository.findCategory(categoryId);
@@ -22,6 +62,7 @@ async function requireCategory(categoryId: string) {
 // number. A slug typed in the form is treated the same way when taken.
 export async function createProduct(input: CreateProductBody) {
   const category = await requireCategory(input.categoryId);
+  if (input.status === 'active') requirePhotosToGoLive(input.name, { images: input.images, media: [], variants: [] });
   const base = input.slug ?? input.name;
   const slug = await generateSlug(
     base,
@@ -43,7 +84,10 @@ export async function getProduct(id: string) {
 }
 
 export async function updateProduct(id: string, input: UpdateProductBody) {
-  await getProduct(id);
+  const product = await getProduct(id);
+  if (input.status === 'active' && product.status !== 'active') {
+    requirePhotosToGoLive(product.name, { ...product, ...(input.images !== undefined && product.media.length === 0 ? { images: input.images } : {}) });
+  }
   if (input.categoryId) await requireCategory(input.categoryId);
   return productRepository.updateProduct(id, input);
 }
@@ -113,6 +157,7 @@ export async function addImages(
 export async function setImageColor(productId: string, imageId: string, rawColor: string | null) {
   const product = await getProduct(productId);
   const color = resolveImageColor(product, rawColor);
+  keepLivePhotos(product, product.media.map((image) => (image.id === imageId ? { color } : image)));
   const result = await productRepository.setProductImageColor(productId, imageId, color);
   if (result.count === 0) throw new AppError(404, 'PRODUCT_IMAGE_NOT_FOUND', 'Product image was not found');
   return getProduct(productId);
@@ -140,7 +185,10 @@ export async function getCatalogOptions() {
 }
 
 export async function removeImage(productId: string, imageId: string) {
-  await getProduct(productId);
+  const product = await getProduct(productId);
+  if (product.media.some((image) => image.id === imageId)) {
+    keepLivePhotos({ ...product, images: [] }, product.media.filter((image) => image.id !== imageId));
+  }
   const image = await productRepository.removeProductImage(productId, imageId);
   if (!image) throw new AppError(404, 'PRODUCT_IMAGE_NOT_FOUND', 'Product image was not found');
   if (image.objectKey) await deleteObject(image.objectKey);
@@ -148,8 +196,8 @@ export async function removeImage(productId: string, imageId: string) {
 
 /**
  * Make many products live (or back to draft) at once, as after the launch reset.
- * Archived products and products without a variant are skipped; the rest are changed
- * and the reply says which live products have no stock or no photos yet.
+ * Archived products, products without a variant and products missing a photo for a
+ * colour are skipped; the rest are changed and the reply says which have no stock yet.
  */
 export async function setStatusBulk(ids: string[], status: 'active' | 'draft') {
   const found = await productRepository.findForStatusChange(ids);
@@ -159,6 +207,13 @@ export async function setStatusBulk(ids: string[], status: 'active' | 'draft') {
     ...found.filter((product) => product.status === 'archived').map((product) => ({ id: product.id, name: product.name, reason: 'archived; restore it first' })),
     ...(status === 'active' ? found.filter((product) => product.status !== 'archived' && product.variants.length === 0).map((product) => ({ id: product.id, name: product.name, reason: 'has no sizes or colours yet' })) : []),
   ];
+  if (status === 'active') {
+    for (const product of found) {
+      if (product.status === 'active' || skipped.some((entry) => entry.id === product.id)) continue;
+      const reason = missingPhotos(product);
+      if (reason) skipped.push({ id: product.id, name: product.name, reason });
+    }
+  }
   const changing = found.filter((product) => !skipped.some((entry) => entry.id === product.id));
   const result = await productRepository.setStatus(changing.map((product) => product.id), status);
   const names = (list: typeof changing) => list.map((product) => product.name);
@@ -167,6 +222,7 @@ export async function setStatusBulk(ids: string[], status: 'active' | 'draft') {
     updated: result.count,
     skipped,
     liveWithoutStock: status === 'active' ? names(changing.filter((product) => product.variants.every((variant) => variant.stockQty <= 0))) : [],
-    liveWithoutPhotos: status === 'active' ? names(changing.filter((product) => product._count.media === 0 && !(Array.isArray(product.images) && product.images.length > 0))) : [],
+    // Kept for older Admin apps: products now go live only with photos.
+    liveWithoutPhotos: [] as string[],
   };
 }

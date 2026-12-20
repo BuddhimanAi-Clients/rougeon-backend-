@@ -67,7 +67,7 @@ GET    /api/v1/admin/products?categoryId=c2        list, filterable by category 
 GET    /api/v1/admin/products/options                standard sizes + colours in use
 GET    /api/v1/admin/products/:id                    get one
 PATCH  /api/v1/admin/products/:id                     edit
-PATCH  /api/v1/admin/products/status                  bulk { ids[], status: active|draft }; skips archived, missing and variant-less products and lists live products with no stock or photos
+PATCH  /api/v1/admin/products/status                  bulk { ids[], status: active|draft }; skips archived, missing and variant-less products and products missing photos, and lists live products with no stock (`liveWithoutPhotos` is always empty, kept for older apps)
 DELETE /api/v1/admin/products/:id                      delete/archive
 ```
 Products filtered by category use a query param (`?categoryId=`), not a nested `/categories/:id/products` route — one consistent way to fetch/filter products, matching the pattern the website's public product listing also uses.
@@ -272,7 +272,11 @@ POST /api/v1/admin/imports/products/:id/complete   records the photo upload resu
 GET  /api/v1/admin/imports/products           latest 20 runs
 ```
 
-Body: `{ rows: [{ row, category, productName, description, colour, size, price, stock, status?, memberDiscount?, parentCategory?, sku? }], photos: [{ path, product, colour, file }], confirmedNew: ["colour:teal"] }`. The check response lists `errors` (block the import), `suggestions` (likely typos that must be answered), `warnings` and a `summary`. `apply` re-plans inside the transaction and refuses with `422 IMPORT_NOT_READY` while errors or unanswered suggestions remain. Existing products and variants are matched by name and by colour + size, so re-running never duplicates; an existing variant only has its price updated and its stock is never overwritten. Photos are then uploaded per product through the images endpoint with `skipExisting=true`.
+Body: `{ rows: [{ row, category, productName, description, colour, size, price, stock, status?, memberDiscount?, parentCategory?, sku? }], photos: [{ path, product, colour, file }], confirmedNew: ["colour:teal"] }`. The check response lists `errors` (block the import), `suggestions` (likely typos that must be answered), `warnings` and a `summary`. `apply` re-plans inside the transaction and refuses with `422 IMPORT_NOT_READY` while errors or unanswered suggestions remain. Existing products and variants are matched by name and by colour + size, so re-running never duplicates; an existing variant only has its price updated and its stock is never overwritten. Photos are then uploaded per product through the images endpoint with `skipExisting=true`. New products are always created as drafts, because their photos arrive after the transaction; each product in the `apply` reply carries `makeLive: true` when the file asked for `active`, and the Admin app sends those ids to `PATCH /admin/products/status` once the photos are in.
+
+### Photos before going live
+
+A product goes live only when it has a photo for every colour it is sold in: a photo of that colour, or a general ("All colours") photo. Products with only old URL photos (`images`, no photo rows) count those as general photos. Creating a product as `active`, or changing its status to `active`, without them returns `422 PRODUCT_PHOTOS_REQUIRED` naming the colours missing; bulk Make live skips it with the reason (`has no photos`, `has no photo for Red`). While a product is live, removing or recolouring a photo that would leave a colour without one returns `409 PRODUCT_PHOTOS_REQUIRED`; upload the new photo first, or move the product to draft. Adding a variant in a new colour to a live product is still allowed, so its photo can then be uploaded.
 
 
 ### PNG-only catalogue photos

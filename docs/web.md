@@ -70,7 +70,7 @@ No dedicated guest-session endpoint is required; Website guest-context middlewar
 GET /api/v1/categories
 ```
 
-Returns the public category tree in deterministic order.
+Returns the public category tree in deterministic order. Only categories that hold a live product (status `active` with at least one non-archived variant, sold out or not) are listed, so a customer never opens an empty category. A parent category stays when one of its subcategories holds one, and lists only those subcategories.
 
 Only public browsing is owned here. Admin category creation, editing and deletion remain under `/api/v1/admin/categories/*`.
 
