@@ -51,12 +51,35 @@ export async function listProducts(query: ListProductsQuery) {
   return prisma.$transaction([
     prisma.product.findMany({
       where,
-    include: { category: true, media: { orderBy: { sortOrder: 'asc' } }, _count: { select: { variants: { where: { archivedAt: null } } } }, variants: { where: { archivedAt: null }, select: { stockQty: true } } },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      include: {
+        category: true,
+        media: { orderBy: { sortOrder: 'asc' } },
+        _count: { select: { variants: { where: { archivedAt: null } } } },
+        // The list shows each product with its variants grouped by colour.
+        variants: { where: { archivedAt: null }, select: { id: true, color: true, size: true, stockQty: true, price: true }, orderBy: [{ color: 'asc' }, { size: 'asc' }] },
+      },
+      orderBy: query.sort === 'name' ? [{ name: 'asc' }, { createdAt: 'desc' }, { id: 'asc' }] : [{ createdAt: 'desc' }, { id: 'asc' }],
       ...paginationArgs(query),
     }),
     prisma.product.count({ where }),
   ]);
+}
+
+/** How many products that are not archived share each name (any case or spacing), for names used more than once. */
+export async function sharedNameCounts(names: string[]) {
+  if (!names.length) return new Map<string, number>();
+  const keys = [...new Set(names.map(nameKey))];
+  const rows = await prisma.$queryRaw<Array<{ key: string; count: bigint }>>`
+    SELECT lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) AS key, count(*) AS count
+    FROM products
+    WHERE status <> 'archived'
+    GROUP BY 1
+    HAVING count(*) > 1 AND lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) = ANY(${keys})`;
+  return new Map(rows.map((row) => [row.key, Number(row.count)]));
+}
+
+export function nameKey(name: string) {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 export function findProduct(id: string) {

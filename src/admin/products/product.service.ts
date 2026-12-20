@@ -74,7 +74,10 @@ export async function createProduct(input: CreateProductBody) {
 
 export async function getProducts(query: ListProductsQuery) {
   const [products, total] = await productRepository.listProducts(query);
-  return paginatedResult(products, total, query);
+  // Flags a product that has the same name as another one (often one product per colour by mistake).
+  const shared = await productRepository.sharedNameCounts(products.map((product) => product.name));
+  const withNames = products.map((product) => ({ ...product, sameNameCount: product.status === 'archived' ? 0 : (shared.get(productRepository.nameKey(product.name)) ?? 1) - 1 }));
+  return paginatedResult(withNames, total, query);
 }
 
 export async function getProduct(id: string) {

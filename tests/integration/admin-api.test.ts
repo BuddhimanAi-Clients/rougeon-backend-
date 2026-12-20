@@ -370,6 +370,34 @@ test('complete Admin API contract', async (context) => {
     assert.equal(await found('jacket purple'), false, 'every word must match');
   });
 
+  await context.test('the product list shows variants and flags products sharing a name', async () => {
+    const make = async (name: string, color: string) => {
+      const created = await api('/api/v1/admin/products', { method: 'POST', cookie: admin.cookie, body: { categoryId: childCategoryId, name, description: 'Group test', status: 'draft' } });
+      assert.equal(created.status, 201);
+      const id = created.body.data.id as string;
+      assert.equal((await api(`/api/v1/admin/products/${id}/variants`, { method: 'POST', cookie: admin.cookie, body: { size: 'M', color, price: '100.00', initialStock: 2 } })).status, 201);
+      return id;
+    };
+    const first = await make('Twin Henley', 'Brown');
+    const second = await make('twin  henley ', 'Black');
+    const list = await api('/api/v1/admin/products?search=twin%20henley&sort=name', { cookie: admin.cookie });
+    assert.equal(list.status, 200);
+    const rows = list.body.data as Array<{ id: string; sameNameCount: number; variants: Array<{ id: string; color: string; size: string; stockQty: number; price: string }> }>;
+    for (const id of [first, second]) {
+      const row = rows.find((entry) => entry.id === id);
+      assert.ok(row, 'both products are listed');
+      assert.equal(row.sameNameCount, 1, 'the other product with the same name is counted');
+      assert.equal(row.variants.length, 1);
+      assert.equal(row.variants[0]!.size, 'M');
+      assert.equal(row.variants[0]!.stockQty, 2);
+      assert.ok(row.variants[0]!.id && row.variants[0]!.color && row.variants[0]!.price);
+    }
+    assert.equal((await api(`/api/v1/admin/products/${second}`, { method: 'DELETE', cookie: admin.cookie })).status, 200);
+    const after = await api(`/api/v1/admin/products?search=twin%20henley`, { cookie: admin.cookie });
+    assert.equal(after.body.data.find((entry: { id: string }) => entry.id === first).sameNameCount, 0, 'archived products do not count');
+    assert.equal((await api('/api/v1/admin/products?sort=random', { cookie: admin.cookie })).status, 400);
+  });
+
   await context.test('a product goes live only with a photo for every colour', async () => {
     const product = (path: string) => `/api/v1/admin/products${path}`;
     const create = await api(product(''), {

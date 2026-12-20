@@ -66,6 +66,9 @@ POST   /api/v1/admin/products                    create product
 GET    /api/v1/admin/products?categoryId=c2        list, filterable by category (also: status, search)
        search: every word must match (any order) the name, slug, category, a live variant's colour, SKU or size;
        words of one or two letters ("L", "XL") match the size only. The Admin app searches as the admin types.
+       sort=newest (default) | name (A to Z). Each row carries its live variants (id, color, size, stockQty, price),
+       and sameNameCount: how many other non-archived products share its name (any case or spacing). The Admin
+       Products page groups variants by colour inside each product and flags names used more than once.
 GET    /api/v1/admin/products/options                standard sizes + colours in use
 GET    /api/v1/admin/products/:id                    get one
 PATCH  /api/v1/admin/products/:id                     edit
