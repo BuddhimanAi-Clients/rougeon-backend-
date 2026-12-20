@@ -353,6 +353,23 @@ test('complete Admin API contract', async (context) => {
     });
   }
 
+  await context.test('product search matches every word, in any order', async () => {
+    const draft = await api('/api/v1/admin/products', {
+      method: 'POST', cookie: admin.cookie,
+      body: { categoryId: childCategoryId, name: 'Search Varsity Jacket', description: 'Search test', status: 'draft' },
+    });
+    assert.equal(draft.status, 201);
+    const id = draft.body.data.id as string;
+    assert.equal((await api(`/api/v1/admin/products/${id}/variants`, { method: 'POST', cookie: admin.cookie, body: { size: 'XL', color: 'Maroon', price: '100.00' } })).status, 201);
+    const found = async (search: string) => (await api(`/api/v1/admin/products?search=${encodeURIComponent(search)}`, { cookie: admin.cookie }))
+      .body.data.map((row: { id: string }) => row.id).includes(id);
+    assert.equal(await found('jacket varsity search'), true, 'words in any order');
+    assert.equal(await found('maroon jacket'), true, 'colour');
+    assert.equal(await found('search xl'), true, 'size');
+    assert.equal(await found('search l'), false, 'one letter is a size, not part of a name');
+    assert.equal(await found('jacket purple'), false, 'every word must match');
+  });
+
   await context.test('a product goes live only with a photo for every colour', async () => {
     const product = (path: string) => `/api/v1/admin/products${path}`;
     const create = await api(product(''), {

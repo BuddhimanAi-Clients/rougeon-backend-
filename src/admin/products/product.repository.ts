@@ -8,14 +8,29 @@ function productWhere(query: ListProductsQuery): Prisma.ProductWhereInput {
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.photos === 'missing' ? { media: { none: {} } } : {}),
-    ...(query.search
-      ? {
-          OR: [
-            { name: { contains: query.search, mode: 'insensitive' as const } },
-            { slug: { contains: query.search, mode: 'insensitive' as const } },
-          ],
-        }
-      : {}),
+    ...(query.search ? { AND: searchWords(query.search).map(wordMatch) } : {}),
+  };
+}
+
+/** Same rule as the Admin Stock search: every typed word must match, in any order. */
+function searchWords(search: string) {
+  return search.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 8);
+}
+
+function wordMatch(word: string): Prisma.ProductWhereInput {
+  const insensitive = 'insensitive' as const;
+  const sizeMatch: Prisma.ProductWhereInput = { variants: { some: { archivedAt: null, size: { equals: word, mode: insensitive } } } };
+  // One or two letters ("L", "XL") mean a size, not every name containing that letter.
+  if (word.length <= 2) return sizeMatch;
+  const contains = { contains: word, mode: insensitive };
+  return {
+    OR: [
+      { name: contains },
+      { slug: contains },
+      { category: { name: contains } },
+      { variants: { some: { archivedAt: null, OR: [{ color: contains }, { sku: contains }] } } },
+      sizeMatch,
+    ],
   };
 }
 

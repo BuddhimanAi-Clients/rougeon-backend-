@@ -64,6 +64,8 @@ DELETE /api/v1/admin/categories/:id/image  remove category photo
 ```
 POST   /api/v1/admin/products                    create product
 GET    /api/v1/admin/products?categoryId=c2        list, filterable by category (also: status, search)
+       search: every word must match (any order) the name, slug, category, a live variant's colour, SKU or size;
+       words of one or two letters ("L", "XL") match the size only. The Admin app searches as the admin types.
 GET    /api/v1/admin/products/options                standard sizes + colours in use
 GET    /api/v1/admin/products/:id                    get one
 PATCH  /api/v1/admin/products/:id                     edit
