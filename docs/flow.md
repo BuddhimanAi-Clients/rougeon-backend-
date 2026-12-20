@@ -148,3 +148,10 @@ Steps:
 3. `npm run reset:launch` is a dry run. It prints counts, the database name and host, live courier bookings, and the staff logins that stay.
 4. `npm run reset:launch -- --apply --confirm=<database name> [--courier-bookings-cancelled]`. Everything runs in one transaction and checkouts wait until it commits. It refuses a mismatched database name, live courier bookings without the flag, and customer accounts linked to the payment QR history. Afterwards it deletes payment screenshots from R2 and clears the email queue. If either step fails, the database stays reset and the output says what to clean up by hand. Running it again is harmless.
 5. Restock (Purchasing > receive, or Stock > restock), then tick products on the Products page and choose **Make live**.
+
+### Fresh start with the catalogue (`--catalog`)
+
+Add `--catalog` to both the dry run and `--apply` to also delete every category, product, variant and product photo (and the photo files in R2, with their resized copies), on top of everything above. Use it when the shop re-enters its whole catalogue: afterwards nothing is left but staff logins, the website photos, text and theme, the payment QR and membership tiers. Then add the catalogue again (Products > Import from Excel), photos, and make products live.
+
+    npm run reset:launch -- --catalog
+    npm run reset:launch -- --apply --confirm=<database name> --catalog [--courier-bookings-cancelled]

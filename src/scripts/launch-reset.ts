@@ -7,6 +7,9 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  * text and theme, the payment QR, membership tiers, and staff (admin and cashier) logins.
  * Products all become drafts (archived ones stay archived) and every variant's stock
  * becomes 0 without writing a log entry, so the stock log starts with the first real restock.
+ *
+ * With `catalog`, the catalogue goes too (categories, products, variants and their photos),
+ * for a completely fresh start where the shop re-enters every product.
  */
 
 /** Emptied completely. Listed children before parents; TRUNCATE without CASCADE fails if a kept table points at one. */
@@ -21,6 +24,9 @@ export const WIPED_TABLES = [
   'email_outbox', 'verifications',
 ] as const;
 
+/** Also emptied by a catalogue reset. Everything that points at these is in WIPED_TABLES. */
+export const CATALOG_TABLES = ['product_images', 'product_variants', 'products', 'categories'] as const;
+
 export type ResetPlan = {
   database: string;
   tables: Record<string, number>;
@@ -34,6 +40,9 @@ export type ResetPlan = {
   /** Courier bookings that are live at Nepal Can Move. Wiping our copy does not cancel them. */
   courierBookings: Array<{ orderNumber: string; carrierOrderId: string | null; carrierStatus: string | null }>;
   paymentProofKeys: string[];
+  catalog: { categories: number; products: number; variants: number; photos: number };
+  /** Product and category photos in R2, removed after a catalogue reset commits. */
+  catalogPhotoKeys: string[];
 };
 
 type Db = PrismaClient | Prisma.TransactionClient;
@@ -46,7 +55,7 @@ export async function planReset(db: Db): Promise<ResetPlan> {
     const [row] = await db.$queryRaw<Array<{ count: number }>>(Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${Prisma.raw(`"${table}"`)}`);
     tables[table] = row?.count ?? 0;
   }
-  const [customers, staff, statuses, stock, bookings, proofs, uploaders, actors] = await Promise.all([
+  const [customers, staff, statuses, stock, bookings, proofs, uploaders, actors, categories, variants, photos, categoryPhotos] = await Promise.all([
     db.user.count({ where: { role: 'customer' } }),
     db.user.findMany({ where: { role: { not: 'customer' } }, select: { email: true, role: true }, orderBy: { email: 'asc' } }),
     db.product.groupBy({ by: ['status'], _count: true }),
@@ -55,6 +64,10 @@ export async function planReset(db: Db): Promise<ResetPlan> {
     db.payment.findMany({ where: { screenshotObjectKey: { not: null } }, select: { screenshotObjectKey: true } }),
     db.paymentQrConfiguration.findMany({ where: { uploadedBy: { role: 'customer' } }, select: { uploadedBy: { select: { email: true } } } }),
     db.paymentQrConfigurationEvent.findMany({ where: { actor: { role: 'customer' } }, select: { actor: { select: { email: true } } } }),
+    db.category.count(),
+    db.productVariant.count(),
+    db.productImage.findMany({ select: { objectKey: true } }),
+    db.category.findMany({ where: { imageObjectKey: { not: null } }, select: { imageObjectKey: true } }),
   ]);
   const count = (status: string) => statuses.find((row) => row.status === status)?._count ?? 0;
   return {
@@ -71,6 +84,11 @@ export async function planReset(db: Db): Promise<ResetPlan> {
     unitsInStock: stock._sum.stockQty ?? 0,
     courierBookings: bookings.map((row) => ({ orderNumber: row.order.orderNumber, carrierOrderId: row.carrierOrderId, carrierStatus: row.carrierStatus })),
     paymentProofKeys: proofs.map((row) => row.screenshotObjectKey!),
+    catalog: { categories, products: statuses.reduce((sum, row) => sum + row._count, 0), variants, photos: photos.length },
+    catalogPhotoKeys: [
+      ...photos.flatMap((row) => (row.objectKey ? [row.objectKey] : [])),
+      ...categoryPhotos.map((row) => row.imageObjectKey!),
+    ],
   };
 }
 
@@ -81,6 +99,8 @@ export type ResetOptions = {
   confirmDatabase: string;
   /** Live courier bookings must be cancelled with Nepal Can Move first. */
   courierBookingsCancelled?: boolean;
+  /** Also delete every category, product, variant and product photo. */
+  catalog?: boolean;
 };
 
 /** Runs the whole reset in one transaction: it all happens, or nothing does. */
@@ -100,11 +120,12 @@ export async function applyReset(prisma: PrismaClient, options: ResetOptions) {
     if (plan.blockedCustomers.length > 0) {
       throw new ResetRefused(`These customer accounts are linked to the payment QR history and cannot be removed: ${plan.blockedCustomers.map((row) => `${row.email} (${row.reason})`).join(', ')}.`);
     }
-    await tx.$executeRawUnsafe(`TRUNCATE TABLE ${WIPED_TABLES.map((table) => `"${table}"`).join(', ')}`);
+    const tables = options.catalog ? [...WIPED_TABLES, ...CATALOG_TABLES] : WIPED_TABLES;
+    await tx.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((table) => `"${table}"`).join(', ')}`);
     const customers = await tx.user.deleteMany({ where: { role: 'customer' } });
     await tx.user.updateMany({ where: { pendingMembershipProfile: { not: null } }, data: { pendingMembershipProfile: null } });
     const products = await tx.product.updateMany({ where: { status: 'active' }, data: { status: 'draft' } });
     const variants = await tx.productVariant.updateMany({ where: { stockQty: { not: 0 } }, data: { stockQty: 0 } });
-    return { plan, removedCustomers: customers.count, productsMovedToDraft: products.count, variantsZeroed: variants.count };
+    return { plan, catalogRemoved: options.catalog === true, removedCustomers: customers.count, productsMovedToDraft: products.count, variantsZeroed: variants.count };
   }, { timeout: 120_000, maxWait: 20_000 });
 }

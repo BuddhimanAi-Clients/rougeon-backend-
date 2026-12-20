@@ -150,3 +150,34 @@ test('the reset clears test data, keeps the catalogue and staff, and logs start 
   const list = await api('/admin/products?limit=5');
   assert.equal(list.body.data.find((row: { id: string }) => row.id === shop.live.id).variants.reduce((sum: number, row: { stockQty: number }) => sum + row.stockQty, 0), 20);
 });
+
+test('a catalogue reset also removes every category, product, variant and photo, keeping staff', async () => {
+  await truncate();
+  adminCookie = (await signUp('owner@example.com', UserRole.admin)).cookie;
+  const shop = await seedTestShop();
+  await prisma.productImage.create({ data: { productId: shop.live.id, objectKey: 'products/test/front.png', publicUrl: 'https://cdn.example.com/front.png', sortOrder: 0, color: 'Black' } });
+  await prisma.category.update({ where: { id: shop.live.categoryId }, data: { imageUrl: 'https://cdn.example.com/cat.png', imageObjectKey: 'categories/test.png' } });
+
+  const plan = await planReset(prisma);
+  assert.deepEqual(plan.catalog, { categories: 1, products: 3, variants: 3, photos: 1 });
+  assert.deepEqual(plan.catalogPhotoKeys.sort(), ['categories/test.png', 'products/test/front.png']);
+
+  // Without --catalog the catalogue is untouched by the plan; the dry run changes nothing.
+  assert.equal(await prisma.product.count(), 3);
+
+  const result = await applyReset(prisma, { confirmDatabase: database, catalog: true });
+  assert.equal(result.catalogRemoved, true);
+  for (const [name, count] of Object.entries({
+    categories: await prisma.category.count(), products: await prisma.product.count(), variants: await prisma.productVariant.count(),
+    photos: await prisma.productImage.count(), logs: await prisma.inventoryLog.count(), carts: await prisma.cartItem.count(),
+    wishlist: await prisma.wishlistItem.count(), offers: await prisma.saleCampaign.count(), customers: await prisma.user.count({ where: { role: 'customer' } }),
+  })) assert.equal(count, 0, name);
+
+  // Staff keep working and can build the catalogue again, with the same names and web addresses.
+  assert.equal((await api('/admin/products?limit=5')).status, 200);
+  const category = await api('/admin/categories', { method: 'POST', body: { name: 'Tees' } });
+  assert.equal(category.status, 201, JSON.stringify(category.body));
+  const product = await api('/admin/products', { method: 'POST', body: { categoryId: category.body.data.id, name: 'Logo Tee', description: 'Tee', status: 'draft' } });
+  assert.equal(product.status, 201, JSON.stringify(product.body));
+  assert.equal(product.body.data.slug, 'logo-tee');
+});

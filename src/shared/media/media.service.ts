@@ -173,6 +173,13 @@ export async function deleteObject(objectKey: string) {
   }
 }
 
+/** Deletes an object and its resized copies, and waits for all of it (for scripts that exit afterwards). */
+export async function deleteObjectNow(objectKey: string) {
+  const config = requireR2();
+  const keys = [objectKey, ...(isOptimisable(objectKey) ? VARIANT_WIDTHS.map((width) => variantKey(objectKey, width)) : [])];
+  for (const key of keys) await r2Client().send(new DeleteObjectCommand({ Bucket: config.bucket, Key: key }));
+}
+
 export async function getPrivateObject(objectKey: string) {
   const config = requireR2();
   try {
