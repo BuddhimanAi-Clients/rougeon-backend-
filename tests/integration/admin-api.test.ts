@@ -371,8 +371,8 @@ test('complete Admin API contract', async (context) => {
   });
 
   await context.test('the product list shows variants and flags products sharing a name', async () => {
-    const make = async (name: string, color: string) => {
-      const created = await api('/api/v1/admin/products', { method: 'POST', cookie: admin.cookie, body: { categoryId: childCategoryId, name, description: 'Group test', status: 'draft' } });
+    const make = async (name: string, color: string, categoryId = childCategoryId) => {
+      const created = await api('/api/v1/admin/products', { method: 'POST', cookie: admin.cookie, body: { categoryId, name, description: 'Group test', status: 'draft' } });
       assert.equal(created.status, 201);
       const id = created.body.data.id as string;
       assert.equal((await api(`/api/v1/admin/products/${id}/variants`, { method: 'POST', cookie: admin.cookie, body: { size: 'M', color, price: '100.00', initialStock: 2 } })).status, 201);
@@ -380,6 +380,8 @@ test('complete Admin API contract', async (context) => {
     };
     const first = await make('Twin Henley', 'Brown');
     const second = await make('twin  henley ', 'Black');
+    // The same name in another category is a different product (a T-shirt and a hoodie of one design).
+    const otherCategory = await make('Twin Henley', 'Grey', rootCategoryId);
     const list = await api('/api/v1/admin/products?search=twin%20henley&sort=name', { cookie: admin.cookie });
     assert.equal(list.status, 200);
     const rows = list.body.data as Array<{ id: string; sameNameCount: number; variants: Array<{ id: string; color: string; size: string; stockQty: number; price: string }> }>;
@@ -392,9 +394,14 @@ test('complete Admin API contract', async (context) => {
       assert.equal(row.variants[0]!.stockQty, 2);
       assert.ok(row.variants[0]!.id && row.variants[0]!.color && row.variants[0]!.price);
     }
+    assert.equal(rows.find((entry) => entry.id === otherCategory)?.sameNameCount, 0, 'another category does not count');
     assert.equal((await api(`/api/v1/admin/products/${second}`, { method: 'DELETE', cookie: admin.cookie })).status, 200);
     const after = await api(`/api/v1/admin/products?search=twin%20henley`, { cookie: admin.cookie });
     assert.equal(after.body.data.find((entry: { id: string }) => entry.id === first).sameNameCount, 0, 'archived products do not count');
+    assert.ok(after.body.data.some((entry: { id: string }) => entry.id === second), 'archived products are listed by default');
+    const hidden = await api(`/api/v1/admin/products?search=twin%20henley&archived=hide`, { cookie: admin.cookie });
+    assert.equal(hidden.body.data.some((entry: { id: string }) => entry.id === second), false, 'archived=hide leaves them out');
+    assert.equal(hidden.body.data.length, 2);
     assert.equal((await api('/api/v1/admin/products?sort=random', { cookie: admin.cookie })).status, 400);
   });
 

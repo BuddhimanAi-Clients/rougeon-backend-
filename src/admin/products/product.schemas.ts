@@ -36,6 +36,8 @@ export const listProductsQuerySchema = z.object({
   search: z.string().trim().min(1).max(180).optional(),
   photos: z.enum(['missing']).optional(),
   sort: z.enum(['newest', 'name']).optional(),
+  // Leave archived products out when no status is chosen.
+  archived: z.enum(['hide']).optional(),
 });
 
 export const bulkStatusBodySchema = z.object({

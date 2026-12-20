@@ -6,7 +6,7 @@ import type { CreateProductBody, ListProductsQuery, UpdateProductBody } from './
 function productWhere(query: ListProductsQuery): Prisma.ProductWhereInput {
   return {
     ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-    ...(query.status ? { status: query.status } : {}),
+    ...(query.status ? { status: query.status } : query.archived === 'hide' ? { status: { not: ProductStatus.archived } } : {}),
     ...(query.photos === 'missing' ? { media: { none: {} } } : {}),
     ...(query.search ? { AND: searchWords(query.search).map(wordMatch) } : {}),
   };
@@ -65,21 +65,29 @@ export async function listProducts(query: ListProductsQuery) {
   ]);
 }
 
-/** How many products that are not archived share each name (any case or spacing), for names used more than once. */
-export async function sharedNameCounts(names: string[]) {
-  if (!names.length) return new Map<string, number>();
-  const keys = [...new Set(names.map(nameKey))];
-  const rows = await prisma.$queryRaw<Array<{ key: string; count: bigint }>>`
-    SELECT lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) AS key, count(*) AS count
+/**
+ * For products not archived that share a name inside the same category (any case
+ * or spacing), how many there are. The same name in another category is a
+ * different product (Project reign T-shirt and Project reign Hoodie).
+ */
+export async function sharedNameCounts(products: Array<{ name: string; categoryId: string }>) {
+  if (!products.length) return new Map<string, number>();
+  const names = [...new Set(products.map((product) => nameKey(product.name)))];
+  const rows = await prisma.$queryRaw<Array<{ key: string; categoryId: string; count: bigint }>>`
+    SELECT lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) AS key, "categoryId", count(*) AS count
     FROM products
     WHERE status <> 'archived'
-    GROUP BY 1
-    HAVING count(*) > 1 AND lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) = ANY(${keys})`;
-  return new Map(rows.map((row) => [row.key, Number(row.count)]));
+    GROUP BY 1, 2
+    HAVING count(*) > 1 AND lower(regexp_replace(trim(name), '\\s+', ' ', 'g')) = ANY(${names})`;
+  return new Map(rows.map((row) => [sameNameKey(row.key, row.categoryId), Number(row.count)]));
 }
 
 export function nameKey(name: string) {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function sameNameKey(name: string, categoryId: string) {
+  return `${nameKey(name)}|${categoryId}`;
 }
 
 export function findProduct(id: string) {

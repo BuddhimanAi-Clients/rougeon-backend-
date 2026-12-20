@@ -67,8 +67,10 @@ GET    /api/v1/admin/products?categoryId=c2        list, filterable by category 
        search: every word must match (any order) the name, slug, category, a live variant's colour, SKU or size;
        words of one or two letters ("L", "XL") match the size only. The Admin app searches as the admin types.
        sort=newest (default) | name (A to Z). Each row carries its live variants (id, color, size, stockQty, price),
-       and sameNameCount: how many other non-archived products share its name (any case or spacing). The Admin
-       Products page groups variants by colour inside each product and flags names used more than once.
+       and sameNameCount: how many other non-archived products in the same category share its name (any case or
+       spacing; the same name in another category is a different product). archived=hide leaves archived products
+       out when no status is given. The Admin Products page groups variants by colour inside each product, hides
+       archived products unless asked, and flags a name used twice in one category.
 GET    /api/v1/admin/products/options                standard sizes + colours in use
 GET    /api/v1/admin/products/:id                    get one
 PATCH  /api/v1/admin/products/:id                     edit
