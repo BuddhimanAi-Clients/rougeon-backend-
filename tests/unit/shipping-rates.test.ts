@@ -11,6 +11,7 @@ process.env.SHIPPING_RATE_MODE = 'ncm';
 process.env.NCM_PICKUP_FEE = '15.00';
 process.env.NCM_DEFAULT_PICKUP_BRANCH = 'CHABAHIL';
 process.env.NCM_API_BASE_URL = 'https://ncm.test';
+process.env.NCM_API_TOKEN = 'test-token';
 
 const rates = await import('../../src/shared/shipping/rates.service.js');
 
@@ -38,9 +39,10 @@ test('parseCharge accepts only a positive money amount', () => {
 test('quoteDelivery adds the store charge to the live courier rate', async (context) => {
   const calls: string[] = [];
   let rateFails = false;
-  context.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+  context.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input));
     calls.push(url.pathname + url.search);
+    if (url.pathname === '/api/v1/shipping-rate' && new Headers(init?.headers).get('authorization') !== 'Token test-token') return new Response('{"detail":"Authentication credentials were not provided."}', { status: 401 });
     if (url.pathname === '/api/v2/branches') {
       return Response.json([{ name: 'BIRATNAGAR', district_name: 'Morang' }, { name: 'TINKUNE', district_name: 'Kathmandu' }]);
     }

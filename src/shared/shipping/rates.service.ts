@@ -1,10 +1,11 @@
 import { Prisma } from '@prisma/client';
+import { logger } from '../../configs/logger.config.js';
 import { envVariables } from '../../configs/env.config.js';
 import { AppError } from '../errors/app-error.js';
 import { DEFAULT_DELIVERY_TYPE, type DeliveryType } from './delivery-types.js';
 
-// Nepal Can Move publishes its branch list and rate calculator without a
-// token, so quoting works even before the vendor token is configured.
+// Nepal Can Move publishes its branch list without a token. Its rate calculator
+// was public too, but since December 2026 it answers 401 without the vendor token.
 const DEFAULT_BASE_URL = 'https://portal.nepalcanmove.com';
 const DEFAULT_PICKUP_BRANCH = 'CHABAHIL';
 const BRANCH_TTL_MS = 12 * 60 * 60 * 1000;
@@ -55,7 +56,7 @@ async function ncmJson(path: string, query?: Record<string, string>) {
   const url = new URL(path, envVariables.NCM_API_BASE_URL ?? DEFAULT_BASE_URL);
   for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
   const response = await fetch(url, {
-    headers: { Accept: 'application/json' },
+    headers: { Accept: 'application/json', ...(envVariables.NCM_API_TOKEN ? { Authorization: `Token ${envVariables.NCM_API_TOKEN}` } : {}) },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) throw new Error(`NCM responded ${response.status}`);
@@ -146,7 +147,9 @@ async function ncmCharge(destination: string, deliveryType: DeliveryType) {
     if (!charge) throw new Error('NCM returned no charge');
     rateCache.set(key, { at: Date.now(), charge });
     return charge;
-  } catch {
+  } catch (error) {
+    // Without a price nobody can check out, so this must be visible in the log.
+    logger.warn('NCM delivery rate failed', { destination, deliveryType, error: error instanceof Error ? error.message : 'unknown' });
     if (cached) return cached.charge;
     throw unavailable();
   }
