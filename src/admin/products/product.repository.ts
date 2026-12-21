@@ -172,3 +172,30 @@ export function findForStatusChange(ids: string[]) {
 export function setStatus(ids: string[], status: 'active' | 'draft') {
   return prisma.product.updateMany({ where: { id: { in: ids }, status: { not: 'archived' } }, data: { status } });
 }
+
+export function listLiveInOrder() {
+  return prisma.product.findMany({
+    // Without a variant a product is not on the Website at all.
+    where: { status: 'active', variants: { some: { archivedAt: null } } },
+    select: {
+      id: true, name: true, position: true, createdAt: true, images: true,
+      category: { select: { id: true, name: true } },
+      media: { orderBy: { sortOrder: 'asc' }, take: 1, select: { publicUrl: true } },
+      variants: { where: { archivedAt: null }, select: { stockQty: true, price: true } },
+    },
+    orderBy: [{ position: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }, { id: 'asc' }],
+  });
+}
+
+/**
+ * Places the products 1, 2, 3… in one statement. An id that no longer exists is
+ * skipped, and a product that went live after the page was opened keeps its
+ * empty place, so it still shows first.
+ */
+export function savePositions(ids: string[]) {
+  return prisma.$executeRaw`
+    UPDATE "products" AS p SET "position" = placed."position"::int
+    FROM unnest(${ids}::text[]) WITH ORDINALITY AS placed("id", "position")
+    WHERE p."id" = placed."id"
+  `;
+}

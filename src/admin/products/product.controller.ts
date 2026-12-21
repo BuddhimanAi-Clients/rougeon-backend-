@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { validatedBody, validatedParams, validatedQuery } from '../../shared/validation/validation.middleware.js';
-import type { BulkStatusBody, CreateProductBody, ListProductsQuery, ProductIdParams, UpdateProductBody } from './product.schemas.js';
+import type { ProductOrderBody, BulkStatusBody, CreateProductBody, ListProductsQuery, ProductIdParams, UpdateProductBody } from './product.schemas.js';
 import * as productService from './product.service.js';
 
 export const createProduct: RequestHandler = async (request, response) => {
@@ -8,6 +8,12 @@ export const createProduct: RequestHandler = async (request, response) => {
 };
 export const listProducts: RequestHandler = async (request, response) => {
   response.status(200).json(await productService.getProducts(validatedQuery<ListProductsQuery>(request)));
+};
+export const getOrder: RequestHandler = async (_request, response) => {
+  response.status(200).json({ data: await productService.getWebsiteOrder() });
+};
+export const saveOrder: RequestHandler = async (request, response) => {
+  response.status(200).json({ data: await productService.saveWebsiteOrder(validatedBody<ProductOrderBody>(request).ids) });
 };
 export const getProduct: RequestHandler = async (request, response) => {
   response.status(200).json({ data: await productService.getProduct(validatedParams<ProductIdParams>(request).id) });

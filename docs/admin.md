@@ -60,6 +60,24 @@ POST   /api/v1/admin/categories/:id/image  set/replace category photo (PNG)
 DELETE /api/v1/admin/categories/:id/image  remove category photo
 ```
 
+### Notifications
+
+```
+GET    /api/v1/admin/notifications              { unread, items[] }: one row per order, newest activity first
+POST   /api/v1/admin/notifications/read         { orderId? } mark one order, or everything, read for this Admin
+GET    /api/v1/admin/notifications/push         { publicKey } for the browser's push subscription
+PUT    /api/v1/admin/notifications/push         { endpoint, keys: { p256dh, auth } } alerts on for this device
+DELETE /api/v1/admin/notifications/push         { endpoint } alerts off for this device
+POST   /api/v1/admin/notifications/push/test    { endpoint } send this device a test alert
+```
+
+An alert is made in the same transaction as what caused it: a Website order, a payment screenshot to check, or a PR
+parcel to pack. It is pushed right after the commit to every device of every active Admin at once; a sweep picks up
+anything missed by a restart. Each item's `state` (`waiting_payment`, `check_payment`, `to_pack`, `done`,
+`cancelled`) is read from the order, so it is always current. No server settings are needed: the push key pair is made
+on first use and kept in `push_keys`. Only Google, Mozilla, Apple and Microsoft push addresses are accepted, and the
+server must be able to reach them over HTTPS. Cashiers have no access.
+
 ### Products
 ```
 POST   /api/v1/admin/products                    create product
@@ -71,12 +89,17 @@ GET    /api/v1/admin/products?categoryId=c2        list, filterable by category 
        spacing; the same name in another category is a different product). archived=hide leaves archived products
        out when no status is given. The Admin Products page groups variants by colour inside each product, hides
        archived products unless asked, and flags a name used twice in one category.
+GET    /api/v1/admin/products/order                  live products in Website order: id, name, category, image, stock, lowest price, position (null = not placed yet)
+PUT    /api/v1/admin/products/order                  { ids[] } first to last; unknown ids are skipped, products not listed keep their place
 GET    /api/v1/admin/products/options                standard sizes + colours in use
 GET    /api/v1/admin/products/:id                    get one
 PATCH  /api/v1/admin/products/:id                     edit
 PATCH  /api/v1/admin/products/status                  bulk { ids[], status: active|draft }; skips archived, missing and variant-less products and products missing photos, and lists live products with no stock (`liveWithoutPhotos` is always empty, kept for older apps)
 DELETE /api/v1/admin/products/:id                      delete/archive
 ```
+The Website's default sort follows `products.position`: products with no position come first (newest first), so a new
+product is on top until the Admin places it. Sold-out products always show last. The same order applies inside a category.
+
 Products filtered by category use a query param (`?categoryId=`), not a nested `/categories/:id/products` route — one consistent way to fetch/filter products, matching the pattern the website's public product listing also uses.
 
 ### Variants

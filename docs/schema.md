@@ -532,6 +532,15 @@ Durable queue for transactional email. Each email is written here first; Redis/B
 | `email_outbox` | Reliable email delivery through a worker |
 | `pos_sales.staffId` FK → `User.id` | Staff table merged away |
 
+## Notifications (`admin_notifications`, `admin_notification_reads`, `push_subscriptions`, `push_keys`)
+
+- `admin_notifications`: `kind` (`order_placed`, `payment_submitted`, `pr_parcel`), the order (deleted with it), title, body, and `pushedAt` (null until handed to the push sender).
+- `admin_notification_reads`: which Admin has read which notification.
+- `push_subscriptions`: one browser or installed app with alerts on; `endpoint` is unique, so a shared device belongs to whoever turned it on last. Removed when the push service says the device is gone.
+- `push_keys`: the server's own key pair, one row. Losing it silences every device until it is opened again.
+
+`products.position` (int, nullable) is the Admin's Website order; null comes first, newest first.
+
 ## SiteImage (`site_images`)
 
 A photo an Admin has put in place of one of the storefront's built-in photos.

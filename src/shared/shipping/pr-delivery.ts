@@ -36,6 +36,7 @@ export async function resolvePrDelivery(input: PrDeliveryInput) {
 export type ResolvedPrDelivery = Awaited<ReturnType<typeof resolvePrDelivery>>;
 
 export const prDeliverySelect = {
+  id: true,
   orderNumber: true,
   status: true,
   guestName: true,

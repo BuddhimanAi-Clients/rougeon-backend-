@@ -40,6 +40,9 @@ A guest never has a `userId` anywhere in their request context — only a `sessi
 - **On confirm:** `payments.status → success`, `payments.verifiedBy` / `verifiedAt` set, `orders.paymentStatus → paid`, `orders.status → confirmed`, `decrementStock()` runs for each `order_item`, customer is notified.
 - **On reject:** `payments.status → failed`, order stays unconfirmed; customer would need to retry payment/upload (exact retry UX is an open item).
 
+Admins hear about new orders and screenshots at once: the bell in the panel, and a push alert on each device where they
+turned alerts on.
+
 ### 1.4 Dashboard & insights
 - Combined view across both channels: today's sales, order counts, low-stock alerts.
 - Order management: view/filter website orders, update status, add manual tracking reference.

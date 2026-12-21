@@ -1,6 +1,7 @@
 import { OrderPaymentStatus, OrderStatus, PaymentStatus } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
 import { createObjectKey, deleteObject, inspectImage, uploadImage } from '../../shared/media/media.service.js';
+import { notifyPaymentSubmitted, pushWaitingNotifications } from '../../shared/notifications/notification.service.js';
 import type { CartOwner } from '../cart/cart.schemas.js';
 import * as repository from './payment.repository.js';
 
@@ -37,7 +38,7 @@ export async function submitPaymentProof(orderId: string, owner: CartOwner, file
   const objectKey = createObjectKey(`payment-proofs/${orderId}`, image.extension);
   await uploadImage(objectKey, image);
   try {
-    return await repository.runPaymentTransaction(async (transaction) => {
+    const result = await repository.runPaymentTransaction(async (transaction) => {
       if ((await repository.lockOrder(transaction, orderId)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
       const order = await repository.findOwnedOrderInTransaction(transaction, orderId, owner);
       if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
@@ -50,8 +51,11 @@ export async function submitPaymentProof(orderId: string, owner: CartOwner, file
         await repository.createPaymentProofAttempt(transaction, { orderId: order.id, amount: order.advancePaymentAmount, qrConfigurationId: current.qrConfigurationId, ...data });
         await transaction.order.update({ where: { id: order.id }, data: { paymentStatus: OrderPaymentStatus.unpaid } });
       }
+      await notifyPaymentSubmitted(transaction, order);
       return { status: PaymentStatus.pending_verification };
     });
+    void pushWaitingNotifications();
+    return result;
   } catch (error) {
     await deleteObject(objectKey).catch(() => undefined);
     throw error;

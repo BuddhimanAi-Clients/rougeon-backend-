@@ -52,6 +52,23 @@ function unavailable() {
   );
 }
 
+// NCM turns away some price requests that arrive close together, and answers
+// the same request a moment later. Customers must not see those.
+const RATE_RETRY_DELAYS_MS = [250, 700, 1_500];
+
+async function ncmRate(query: Record<string, string>) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return parseCharge(await ncmJson('/api/v1/shipping-rate', query));
+    } catch (error) {
+      const delay = RATE_RETRY_DELAYS_MS[attempt];
+      // A request that already used up its time is not repeated: checkout is waiting.
+      if (delay === undefined || (error instanceof Error && error.name === 'TimeoutError')) throw error;
+      await new Promise((resolve) => { setTimeout(resolve, delay); });
+    }
+  }
+}
+
 async function ncmJson(path: string, query?: Record<string, string>) {
   const url = new URL(path, envVariables.NCM_API_BASE_URL ?? DEFAULT_BASE_URL);
   for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value);
@@ -141,9 +158,8 @@ async function ncmCharge(destination: string, deliveryType: DeliveryType) {
   const cached = rateCache.get(key);
   if (cached && Date.now() - cached.at < RATE_TTL_MS) return cached.charge;
   try {
-    const charge = parseCharge(
-      await ncmJson('/api/v1/shipping-rate', { creation: origin, destination, type: RATE_TYPE[deliveryType] }),
-    );
+    const charge = await ncmRate({ creation: origin, destination, type: RATE_TYPE[deliveryType] });
+    // An answer without a price is final: NCM does not offer this service here.
     if (!charge) throw new Error('NCM returned no charge');
     rateCache.set(key, { at: Date.now(), charge });
     return charge;

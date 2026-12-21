@@ -51,7 +51,9 @@ function publicProductOrder(query: PublicProductListQuery, sales: readonly Activ
   if (query.sort === 'price_desc') {
     return Prisma.sql`${availability}, MIN(${price}) DESC, p."id" ASC`;
   }
-  return Prisma.sql`${availability}, p."createdAt" DESC, p."id" ASC`;
+  // "newest" is the shop's own order: products the Admin has not placed yet
+  // (newest first), then the ones they dragged into place.
+  return Prisma.sql`${availability}, p."position" ASC NULLS FIRST, p."createdAt" DESC, p."id" ASC`;
 }
 
 export async function listPublicProducts(query: PublicProductListQuery, sales: readonly ActiveSale[]) {
@@ -66,7 +68,7 @@ export async function listPublicProducts(query: PublicProductListQuery, sales: r
       JOIN "categories" AS c ON c."id" = p."categoryId"
       JOIN "product_variants" AS v ON v."productId" = p."id" AND v."archivedAt" IS NULL
       WHERE ${conditions}
-      GROUP BY p."id", p."createdAt"
+      GROUP BY p."id", p."position", p."createdAt"
       ORDER BY ${order}
       LIMIT ${query.limit} OFFSET ${offset}
     `),

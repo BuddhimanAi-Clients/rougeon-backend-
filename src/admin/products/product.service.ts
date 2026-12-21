@@ -202,6 +202,22 @@ export async function removeImage(productId: string, imageId: string) {
  * Archived products, products without a variant and products missing a photo for a
  * colour are skipped; the rest are changed and the reply says which have no stock yet.
  */
+/** Live products in the order the Website shows them (sold-out ones are moved last there). */
+export async function getWebsiteOrder() {
+  const products = await productRepository.listLiveInOrder();
+  return products.map(({ media, images, variants, ...product }) => ({
+    ...product,
+    image: media[0]?.publicUrl ?? (Array.isArray(images) && typeof images[0] === 'string' ? images[0] : null),
+    stock: variants.reduce((sum, variant) => sum + variant.stockQty, 0),
+    price: variants.length ? variants.reduce((low, variant) => variant.price.lessThan(low) ? variant.price : low, variants[0]!.price).toFixed(2) : null,
+  }));
+}
+
+export async function saveWebsiteOrder(ids: string[]) {
+  await productRepository.savePositions(ids);
+  return getWebsiteOrder();
+}
+
 export async function setStatusBulk(ids: string[], status: 'active' | 'draft') {
   const found = await productRepository.findForStatusChange(ids);
   const missing = ids.filter((id) => !found.some((product) => product.id === id));

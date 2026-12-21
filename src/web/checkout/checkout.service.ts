@@ -16,6 +16,7 @@ import { membershipSnapshot, quoteMembership } from '../../shared/membership/mem
 import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/membership/discount.js';
 import { memberAlternatives, priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
+import { notifyOrderPlaced, pushWaitingNotifications } from '../../shared/notifications/notification.service.js';
 import { quoteDelivery } from '../../shared/shipping/rates.service.js';
 import type { CheckoutBody } from './checkout.schemas.js';
 import * as checkoutRepository from './checkout.repository.js';
@@ -47,7 +48,7 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
   }
   const deliveryQuote = await quoteDelivery(requestedBranch, input.deliveryType);
 
-  return checkoutRepository.runCheckoutTransaction(async (transaction) => {
+  const result = await checkoutRepository.runCheckoutTransaction(async (transaction) => {
     const cart = await checkoutRepository.findCart(transaction, owner);
     if (!cart) {
       throw new AppError(422, 'EMPTY_CART', 'Cart is empty');
@@ -220,6 +221,7 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
       },
     });
     await checkoutRepository.clearCart(transaction, cart.id);
+    await notifyOrderPlaced(transaction, order);
 
     const payment = order.payments[0]!;
     return {
@@ -252,4 +254,6 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
       paymentInstructions: paymentInstructions({ ...order, total: advancePaymentAmount }, qrConfiguration),
     };
   });
+  void pushWaitingNotifications();
+  return result;
 }

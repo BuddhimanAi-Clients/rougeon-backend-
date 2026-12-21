@@ -28,6 +28,7 @@ import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { posReceiptEmail } from '../../shared/email/email-templates.js';
 import { logger } from '../../configs/logger.config.js';
+import { notifyPrParcel, pushWaitingNotifications } from '../../shared/notifications/notification.service.js';
 import { createPrDeliveryOrder, resolvePrDelivery, serializePrDelivery, type PrDeliveryInput } from '../../shared/shipping/pr-delivery.js';
 import { resolvePosPayment, type SplitInput } from './payment-split.js';
 
@@ -410,6 +411,7 @@ async function createSaleWithInventoryPolicy(
       }
 
       const delivery = prDelivery ? await createPrDeliveryOrder(transaction, createdSale, prDelivery) : null;
+      if (delivery) await notifyPrParcel(transaction, delivery, manual?.recipient ?? null, createdSale.items);
 
       if (manual) {
         logger.info(isPr ? 'POS PR giveaway recorded' : 'POS manual discount given', {
@@ -504,6 +506,7 @@ async function createSaleWithInventoryPolicy(
 
 export async function createSale(staffId: string, input: CreateSaleInput) {
   const result = await createSaleWithInventoryPolicy(staffId, input, false);
+  if (result.sale.delivery) void pushWaitingNotifications();
   return serializeSale(result.sale);
 }
 

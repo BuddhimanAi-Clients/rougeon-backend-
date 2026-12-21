@@ -89,6 +89,7 @@ GET /api/v1/products?categoryId=category_1
 GET /api/v1/products?categorySlug=t-shirts
 GET /api/v1/products?search=classic+tee
 GET /api/v1/products?sort=newest
+# newest (default) is the shop's own order: unplaced new products first, then as arranged in Admin; sold out last
 GET /api/v1/products?sort=price_asc
 GET /api/v1/products?sort=price_desc
 GET /api/v1/products?minPrice=1000&maxPrice=5000

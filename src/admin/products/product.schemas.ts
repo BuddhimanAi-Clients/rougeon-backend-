@@ -44,6 +44,11 @@ export const bulkStatusBodySchema = z.object({
   ids: z.array(z.string().trim().min(1).max(128)).min(1).max(500).refine((ids) => new Set(ids).size === ids.length, 'Each product can appear only once'),
   status: z.enum(['active', 'draft']),
 });
+// Every live product, first to last, as the Admin arranged them.
+export const productOrderBodySchema = z.object({
+  ids: z.array(z.string().trim().min(1).max(128)).min(1).max(5000).refine((ids) => new Set(ids).size === ids.length, 'Each product can appear only once'),
+});
+export type ProductOrderBody = z.infer<typeof productOrderBodySchema>;
 export type BulkStatusBody = z.infer<typeof bulkStatusBodySchema>;
 
 export type ProductIdParams = z.infer<typeof productIdParamsSchema>;

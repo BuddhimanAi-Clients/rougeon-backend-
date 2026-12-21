@@ -236,6 +236,8 @@ model User {
   goodsReceipts    GoodsReceipt[]   @relation("GoodsReceiptReceiver")
   supplierReturns  SupplierReturn[] @relation("SupplierReturnCreator")
   supplierPayments SupplierPayment[] @relation("SupplierPaymentRecorder")
+  notificationReads         AdminNotificationRead[]
+  pushSubscriptions         PushSubscription[]
 
   @@map("users")
 }
@@ -332,6 +334,9 @@ model Product {
   // Admin-controlled: when false, membership tier discounts never apply to this
   // product (for example a limited launch) on the Website or at the POS.
   membershipDiscountEligible Boolean @default(true)
+  // Place on the Website, set by dragging in Admin. Null (not placed yet) comes
+  // first, newest first.
+  position    Int?
   createdAt   DateTime         @default(now())
   category    Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   variants    ProductVariant[]
@@ -530,6 +535,7 @@ model Order {
   createdAt         DateTime           @default(now())
   user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
   customerProfile   CustomerProfile?   @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
+  notifications AdminNotification[]
   posSale           PosSale?           @relation(fields: [posSaleId], references: [id], onDelete: Restrict)
   shippingAddress   Address?           @relation(fields: [shippingAddressId], references: [id], onDelete: SetNull)
   items             OrderItem[]
@@ -931,6 +937,70 @@ model SiteSetting {
   updatedAt DateTime @updatedAt
 
   @@map("site_settings")
+}
+
+enum AdminNotificationKind {
+  order_placed
+  payment_submitted
+  pr_parcel
+}
+
+// Something an Admin should act on. Shown in the Admin panel's bell and pushed
+// to every device where an Admin turned alerts on.
+model AdminNotification {
+  id        String                  @id @default(cuid())
+  kind      AdminNotificationKind
+  orderId   String
+  title     String
+  body      String
+  // When the push was handed over. Empty: the sender has not picked it up yet.
+  pushedAt  DateTime?
+  createdAt DateTime                @default(now())
+  order     Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  reads     AdminNotificationRead[]
+
+  @@index([createdAt])
+  @@index([orderId])
+  @@map("admin_notifications")
+}
+
+// Each Admin has their own read marks.
+model AdminNotificationRead {
+  notificationId String
+  userId         String
+  readAt         DateTime          @default(now())
+  notification   AdminNotification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([notificationId, userId])
+  @@index([userId])
+  @@map("admin_notification_reads")
+}
+
+// One browser or installed app where an Admin turned alerts on.
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique @db.Text
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}
+
+// The key pair that proves pushes come from this server. Made once by the
+// server itself (id is always "default"); a new pair would silence every device.
+model PushKey {
+  id         String   @id
+  publicKey  String
+  privateKey String
+  createdAt  DateTime @default(now())
+
+  @@map("push_keys")
 }
 
 // A factory or wholesaler the brand buys stock from.

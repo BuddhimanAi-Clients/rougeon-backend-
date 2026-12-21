@@ -94,3 +94,17 @@ test('quoteDeliveryOptions prices home delivery and branch collection separately
   assert.deepEqual(fallback.map((option) => option.deliveryType), ['Door2Door']);
   await assert.rejects(rates.quoteDelivery('TINKUNE', 'Door2Branch'), { code: 'SHIPPING_RATE_UNAVAILABLE' });
 });
+
+test('a price request NCM turns away for a moment is asked again', async (context) => {
+  let refusals = 2;
+  let asked = 0;
+  context.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/api/v2/branches') return Response.json([{ name: 'BIRATNAGAR' }, { name: 'TINKUNE' }]);
+    asked += 1;
+    if (refusals > 0) { refusals -= 1; return new Response('{"detail":"Request was throttled."}', { status: 429 }); }
+    return Response.json({ charge: '170.00' });
+  });
+  assert.equal((await rates.quoteDelivery('TINKUNE', 'Door2Branch')).total.toFixed(2), '185.00');
+  assert.equal(asked, 3);
+});
