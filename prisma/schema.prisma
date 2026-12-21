@@ -342,6 +342,7 @@ model Product {
   variants    ProductVariant[]
   media       ProductImage[]
   saleCampaigns SaleCampaign[]
+  visitEvents SiteVisitEvent[]
 
   @@index([categoryId])
   @@index([status])
@@ -542,6 +543,7 @@ model Order {
   payments          Payment[]
   membershipAccrual MembershipAccrual?
   shipment         Shipment?
+  visitEvent       SiteVisitEvent?
 
   @@index([userId])
   @@index([customerProfileId])
@@ -1181,4 +1183,45 @@ model SupplierPayment {
   @@index([supplierId, paidAt])
   @@index([purchaseOrderId])
   @@map("supplier_payments")
+}
+
+enum SiteVisitEventType {
+  product_view
+  add_to_cart
+  checkout
+  order
+}
+
+// One visit to the Website, kept without any personal details: the id is a
+// random one made by the browser for that visit only.
+model SiteVisit {
+  id          String           @id @db.Uuid
+  // meta_ad, instagram, facebook, google, direct or other
+  source      String           @db.VarChar(20)
+  campaign    String?          @db.VarChar(120)
+  // Came from a paid Meta ad, now or in this browser during the last 7 days.
+  fromAd      Boolean          @default(false)
+  landingPath String           @db.VarChar(200)
+  createdAt   DateTime         @default(now())
+  events      SiteVisitEvent[]
+
+  @@index([createdAt])
+  @@map("site_visits")
+}
+
+model SiteVisitEvent {
+  id        String             @id @default(cuid())
+  visitId   String             @db.Uuid
+  type      SiteVisitEventType
+  productId String?
+  orderId   String?            @unique
+  createdAt DateTime           @default(now())
+  visit     SiteVisit          @relation(fields: [visitId], references: [id], onDelete: Cascade)
+  product   Product?           @relation(fields: [productId], references: [id], onDelete: Cascade)
+  order     Order?             @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  // Looking at the same product twice in one visit counts once.
+  @@unique([visitId, type, productId])
+  @@index([productId])
+  @@map("site_visit_events")
 }

@@ -731,6 +731,21 @@ PUT  /api/v1/customers/me                  update name, phone and birthday (AD o
 
 Requires a signed-in customer. The profile is the same `customer_profiles` row the POS uses, so purchases in store and online count toward one membership.
 
+## Visit counting
+
+```txt
+POST /api/v1/visits                 a visit starts (the browser makes the UUID)
+POST /api/v1/visits/:id/events      product_view | add_to_cart (productId), checkout, order (orderId)
+```
+
+Public, always `204`. No name, phone, IP address or account is stored. Body of a visit: `id`, `path`, and optionally `utmSource`, `utmMedium`, `utmCampaign`, `referrer` (host only) and `recentAd` (this browser tapped a Meta ad in the last 7 days).
+
+- A visit is an **ad visit** when its link is tagged with a Meta `utm_source` and a paid `utm_medium`, for example `?utm_source=ig&utm_medium=paid&utm_campaign=reign-hoodie`, or when `recentAd` is true. `fbclid` alone is not proof: Facebook adds it to unpaid links too. **Every ad link must carry these tags.**
+- Robots and link previews, unknown visits or products, and orders older than an hour are dropped quietly.
+- Money is always read from the order, never from the browser. One address may send 600 requests a minute.
+
+Code: `src/web/visits/`. The Website sends the same steps to the Meta Pixel from `src/lib/tracking.ts`.
+
 ## Website photos
 
 `GET /api/v1/site-images` (public) returns `{ data: { [slot]: url } }` for the

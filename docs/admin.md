@@ -153,6 +153,14 @@ GET /api/v1/admin/dashboards/sales?from=2026-08-01&to=2026-08-10
 GET /api/v1/admin/dashboards/stock-value   (units on hand × selling price; live and draft split, archived left out)
 GET /api/v1/admin/dashboards/low-stock?threshold=10 (?includeDrafts=true also lists draft products, used by the Stock page)
 ```
+### Ad visits
+
+```txt
+GET /api/v1/admin/visits?from=2026-12-15&to=2026-12-21   figures for the Ad visits page
+```
+
+Same dates and limits as Reports. Returns visits per Nepal day (ads / everyone else), sources, how many ad visits viewed a product, added to bag, reached checkout and ordered, the products they viewed, and their orders. Orders belong to the day of the **visit**; cancelled orders are left out; values are goods after discount, without delivery. Code: `src/admin/visits/`.
+
 ### Reports
 ```
 GET /api/v1/admin/reports?from=2026-12-01&to=2026-12-21          figures for the Reports page (JSON)

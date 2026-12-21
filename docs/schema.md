@@ -566,3 +566,13 @@ Tracks stock bought from factories. Stock still lives only on `product_variants.
 | `supplier_payments` | `kind` `payment` (we paid) or `refund` (they paid back), method, date, optional order. |
 
 Derived figures (not stored): per line, outstanding = ordered − (accepted − stock returns that are pending or being replaced); billed = (accepted − stock returns replaced or credited) × unit cost, plus extra costs once anything has arrived; supplier balance = billed − payments + refunds. Order status moves between `ordered`, `partially_received` and `received` from these figures; `draft`, `closed` and `cancelled` are set by the admin.
+
+---
+
+## Visit Tables (website)
+
+### site_visits
+One website visit, without personal details. `id` (UUID made by the browser), `source` (`meta_ad`, `instagram`, `facebook`, `google`, `direct`, `other`), `campaign`, `fromAd`, `landingPath`, `createdAt`.
+
+### site_visit_events
+What happened in a visit. `visitId`, `type` (`product_view`, `add_to_cart`, `checkout`, `order`), `productId` or `orderId`, `createdAt`. A product counts once per visit and type; an order counts once. Deleted with its visit, product or order. Both tables are emptied by the launch reset.

@@ -11,10 +11,12 @@ import { webCustomerRouter } from './customers/customer.routes.js';
 import { siteImageRouter } from '../shared/site-images/site-image.routes.js';
 import { siteThemeRouter } from '../shared/site-theme/site-theme.routes.js';
 import { siteTextRouter } from '../shared/site-text/site-text.routes.js';
+import { visitRouter } from './visits/visit.routes.js';
 import { publicMembershipTierRouter } from './membership-tiers/membership-tier.routes.js';
 
 export const webRouter = Router();
 
+webRouter.use('/visits', visitRouter);
 webRouter.use('/categories', categoryRouter);
 webRouter.use('/sales', saleRouter);
 webRouter.use('/site-images', siteImageRouter);
