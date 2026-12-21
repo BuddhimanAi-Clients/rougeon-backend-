@@ -8,8 +8,10 @@ import {
 import type {
   CreateSaleBody,
   ListSalesQuery,
+  PrReceiversQuery,
   SaleIdParams,
 } from './sales.schemas.js';
+import { findPrReceivers } from '../../shared/shipping/pr-delivery.js';
 import {
   createSale,
   getSaleDetail,
@@ -35,6 +37,15 @@ export const listSales: RequestHandler = async (request, response, next) => {
     );
 
     response.status(200).json(sales);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listPrReceivers: RequestHandler = async (request, response, next) => {
+  try {
+    const { search } = validatedQuery<PrReceiversQuery>(request);
+    response.status(200).json({ data: await findPrReceivers(search) });
   } catch (error) {
     next(error);
   }

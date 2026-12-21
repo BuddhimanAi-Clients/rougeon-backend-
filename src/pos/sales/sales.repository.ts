@@ -6,6 +6,7 @@ import {
 } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
 import { paginationArgs } from '../../shared/http/pagination.js';
+import { prDeliverySelect } from '../../shared/shipping/pr-delivery.js';
 import type { ListSalesQuery } from './sales.schemas.js';
 
 const saleItemSelect = {
@@ -50,6 +51,7 @@ const storedSaleSelect = {
   qrAmount: true,
   needsReview: true,
   createdAt: true,
+  delivery: { select: prDeliverySelect },
   items: {
     orderBy: { id: 'asc' as const },
     select: saleItemSelect,
@@ -256,6 +258,9 @@ export function getByStaffId(staffId: string, query: ListSalesQuery) {
         paymentMethod: true,
         needsReview: true,
         createdAt: true,
+        manualDiscountKind: true,
+        prRecipient: true,
+        delivery: { select: { status: true } },
       },
       ...paginationArgs(query),
     }),

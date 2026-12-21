@@ -10,6 +10,7 @@ import { localDayBounds } from '../../shared/calendar/calendar.service.js';
 const orderDetailInclude = {
   user: { select: { id: true, name: true, email: true, phone: true } },
   shippingAddress: true,
+  posSale: { select: { id: true, saleNumber: true, cashierName: true, prRecipient: true, manualDiscountReason: true } },
   items: {
     include: {
       variant: {
@@ -25,6 +26,12 @@ const orderDetailInclude = {
   shipment: { include: { events: { orderBy: [{ occurredAt: 'asc' as const }, { receivedAt: 'asc' as const }] } } },
 } satisfies Prisma.OrderInclude;
 
+/** Orders made at the till (PR giveaways by courier) or on the website. */
+function kindFilter(kind: ListOrdersQuery['kind']): Prisma.OrderWhereInput {
+  if (!kind) return {};
+  return { posSaleId: kind === 'pr' ? { not: null } : null };
+}
+
 function dateFilter(from?: string, to?: string): Prisma.DateTimeFilter | undefined {
   if (!from && !to) return undefined;
   const filter: Prisma.DateTimeFilter = {};
@@ -37,6 +44,7 @@ function dateFilter(from?: string, to?: string): Prisma.DateTimeFilter | undefin
 function orderWhere(query: ListOrdersQuery): Prisma.OrderWhereInput {
   const createdAt = dateFilter(query.from, query.to);
   return {
+    ...kindFilter(query.kind),
     ...(query.status ? { status: query.status } : {}),
     ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
     ...(createdAt ? { createdAt } : {}),
@@ -46,6 +54,7 @@ function orderWhere(query: ListOrdersQuery): Prisma.OrderWhereInput {
             { orderNumber: { contains: query.search, mode: 'insensitive' as const } },
             { guestName: { contains: query.search, mode: 'insensitive' as const } },
             { guestPhone: { contains: query.search, mode: 'insensitive' as const } },
+            { posSale: { is: { prRecipient: { contains: query.search, mode: 'insensitive' as const } } } },
             { user: { is: { name: { contains: query.search, mode: 'insensitive' as const } } } },
             { user: { is: { email: { contains: query.search, mode: 'insensitive' as const } } } },
           ],
@@ -62,6 +71,7 @@ export async function listOrders(query: ListOrdersQuery) {
       include: {
         user: { select: { id: true, name: true, email: true, phone: true } },
         payments: { orderBy: { id: 'desc' }, take: 1 },
+        posSale: { select: { id: true, prRecipient: true } },
         _count: { select: { items: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -120,6 +130,7 @@ export function findOrderState(transaction: Prisma.TransactionClient, orderId: s
     include: {
       items: { orderBy: [{ variantId: 'asc' }, { id: 'asc' }] },
       payments: { where: { status: PaymentStatus.pending_verification } },
+      shipment: true,
     },
   });
 }

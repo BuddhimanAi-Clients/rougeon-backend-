@@ -18,9 +18,10 @@ import { changeInventory } from '../../shared/inventory/inventory.service.js';
 import { getPrivateObject } from '../../shared/media/media.service.js';
 import { accrueMembership } from '../../shared/membership/membership.service.js';
 import { bookingInProgress } from '../../shared/shipping/shipping.service.js';
+import { resolvePrDelivery } from '../../shared/shipping/pr-delivery.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { webOrderConfirmedEmail } from '../../shared/email/email-templates.js';
-import type { ListOrdersQuery, RefundOrderBody, UpdateOrderStatusBody } from './orders-admin.schemas.js';
+import type { ListOrdersQuery, RefundOrderBody, UpdateDeliveryBody, UpdateOrderStatusBody } from './orders-admin.schemas.js';
 import * as orderRepository from './orders-admin.repository.js';
 
 const transitions: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
@@ -31,6 +32,16 @@ const transitions: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
   delivered: [],
   cancelled: [],
 };
+
+type OrderState = NonNullable<Awaited<ReturnType<typeof orderRepository.findOrderState>>>;
+
+/** A PR giveaway still at the store: nothing is with the courier or on its way to it. */
+function assertPrParcelAtStore(order: OrderState) {
+  if (bookingInProgress(order.shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is in progress. Try again in a moment.');
+  if ((order.status !== OrderStatus.confirmed && order.status !== OrderStatus.packed) || order.shipment?.bookingStatus === ShipmentBookingStatus.booked) {
+    throw new AppError(409, 'PR_PARCEL_ALREADY_SENT', 'This PR parcel has already left the store');
+  }
+}
 
 function tierName(snapshot: Prisma.JsonValue | null) {
   return snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot) && typeof snapshot.name === 'string' ? snapshot.name : null;
@@ -80,6 +91,15 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusBody
     const order = await orderRepository.findOrderState(transaction, id);
     if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     const statusChanged = input.status !== order.status;
+    // A PR giveaway is free, so cancelling it only puts the items back in stock.
+    if (order.posSaleId && input.status === OrderStatus.cancelled && statusChanged) {
+      assertPrParcelAtStore(order);
+      for (const item of order.items) {
+        await changeInventory({ transaction, variantId: item.variantId, changeQty: item.qty, reason: InventoryReason.restock, source: InventorySource.admin, referenceId: id });
+      }
+      await orderRepository.updateOrderInTransaction(transaction, id, { status: OrderStatus.cancelled });
+      return orderRepository.findOrderDetailInTransaction(transaction, id);
+    }
     if (statusChanged && !transitions[order.status].includes(input.status)) {
       throw new AppError(409, 'INVALID_ORDER_TRANSITION', `Cannot move order from ${order.status} to ${input.status}`);
     }
@@ -89,6 +109,20 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusBody
     const data: { status: OrderStatus; trackingRef?: string | null } = { status: input.status };
     if (input.trackingRef !== undefined) data.trackingRef = input.trackingRef;
     await orderRepository.updateOrderInTransaction(transaction, id, data);
+    return orderRepository.findOrderDetailInTransaction(transaction, id);
+  });
+}
+
+/** Corrects where a PR parcel goes, before it is booked. A new area gets a new courier fee. */
+export async function updateDelivery(id: string, input: UpdateDeliveryBody) {
+  const delivery = await resolvePrDelivery(input);
+  return orderRepository.runOrderTransaction(async (transaction) => {
+    if ((await orderRepository.lockOrder(transaction, id)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    const order = await orderRepository.findOrderState(transaction, id);
+    if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    if (!order.posSaleId) throw new AppError(409, 'NOT_A_PR_ORDER', 'Only the delivery details of a PR giveaway can be changed here');
+    assertPrParcelAtStore(order);
+    await orderRepository.updateOrderInTransaction(transaction, id, delivery);
     return orderRepository.findOrderDetailInTransaction(transaction, id);
   });
 }

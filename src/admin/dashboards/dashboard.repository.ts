@@ -1,4 +1,4 @@
-import { PaymentStatus, Prisma, ProductStatus } from '@prisma/client';
+import { OrderStatus, PaymentStatus, Prisma, ProductStatus } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
 
 type WebAggregate = { total: Prisma.Decimal; count: bigint };
@@ -62,12 +62,13 @@ export function findLowStock(threshold: number, includeDrafts = false) {
 type GiveawayAggregate = { sales: bigint; units: bigint | null; value: Prisma.Decimal | null };
 type DiscountAggregate = { sales: bigint; amount: Prisma.Decimal | null; member: Prisma.Decimal | null };
 
-/** PR giveaways in a period: how many tickets, units and their normal selling value. */
+/** PR giveaways in a period: how many tickets, units and their normal selling value. A parcel that was cancelled or came back is not counted. */
 export async function aggregateGiveaways(start: Date, end: Date) {
   const [row] = await prisma.$queryRaw<GiveawayAggregate[]>(Prisma.sql`
     SELECT COUNT(DISTINCT ps."id") AS "sales", SUM(psi."qty") AS "units", SUM(psi."price" * psi."qty") AS "value"
     FROM "pos_sales" ps JOIN "pos_sale_items" psi ON psi."saleId" = ps."id"
-    WHERE ps."manualDiscountKind" = 'pr'::"PosManualDiscountKind" AND ps."createdAt" >= ${start} AND ps."createdAt" < ${end}`);
+      LEFT JOIN "orders" d ON d."posSaleId" = ps."id"
+    WHERE ps."manualDiscountKind" = 'pr'::"PosManualDiscountKind" AND d."status" IS DISTINCT FROM 'cancelled'::"OrderStatus" AND ps."createdAt" >= ${start} AND ps."createdAt" < ${end}`);
   return { sales: Number(row?.sales ?? 0n), units: Number(row?.units ?? 0n), value: row?.value ?? new Prisma.Decimal(0) };
 }
 
@@ -80,6 +81,16 @@ export async function aggregateDiscounts(start: Date, end: Date) {
     FROM "pos_sales"
     WHERE "createdAt" >= ${start} AND "createdAt" < ${end} AND "manualDiscountKind" IS DISTINCT FROM 'pr'::"PosManualDiscountKind"`);
   return { sales: Number(row?.sales ?? 0n), manual: row?.amount ?? new Prisma.Decimal(0), member: row?.member ?? new Prisma.Decimal(0) };
+}
+
+/** What the store pays the courier for PR parcels made in a period (cancelled ones left out). */
+export async function aggregateGiveawayDelivery(start: Date, end: Date) {
+  const result = await prisma.order.aggregate({
+    where: { posSaleId: { not: null }, status: { not: OrderStatus.cancelled }, createdAt: { gte: start, lt: end } },
+    _count: true,
+    _sum: { shippingDeliveryFee: true, shippingPickupFee: true },
+  });
+  return { parcels: result._count, fee: (result._sum.shippingDeliveryFee ?? new Prisma.Decimal(0)).plus(result._sum.shippingPickupFee ?? 0) };
 }
 
 type StockValueRow = { status: ProductStatus; units: bigint | null; value: Prisma.Decimal | null; variants: bigint };

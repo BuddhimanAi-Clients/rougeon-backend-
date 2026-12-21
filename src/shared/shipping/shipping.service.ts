@@ -54,7 +54,8 @@ export async function bookNcmShipment(orderId: string, input: BookingInput) {
       deliveryType: input.deliveryType ?? current.shippingDeliveryType,
       packageDescription: input.packageDescription ?? null,
       weightGrams: input.weightGrams ?? null,
-      collectionAmount: current.paymentMethod === 'cod' ? current.codCollectionAmount : new Prisma.Decimal(input.collectionAmount ?? '0'),
+      // The receiver of a PR giveaway never pays.
+      collectionAmount: current.posSaleId ? new Prisma.Decimal(0) : current.paymentMethod === 'cod' ? current.codCollectionAmount : new Prisma.Decimal(input.collectionAmount ?? '0'),
     });
     return { order: current, recipient: { name, phone: localPhone(phone), address: address.replace(/\s+/g, ' ').trim() }, shipment: pending };
   });

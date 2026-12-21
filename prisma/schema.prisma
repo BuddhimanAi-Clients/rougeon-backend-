@@ -495,6 +495,9 @@ model Order {
   userId            String?
   customerProfileId String?
   guestSessionId    String?
+  // Set for a PR giveaway sent by courier: the POS sale it came from. Such an
+  // order is free, has no payment and is never counted as a sale.
+  posSaleId         String?            @unique
   status            OrderStatus
   subtotal          Decimal            @db.Decimal(12, 2)
   shippingFee       Decimal            @db.Decimal(12, 2)
@@ -527,6 +530,7 @@ model Order {
   createdAt         DateTime           @default(now())
   user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
   customerProfile   CustomerProfile?   @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
+  posSale           PosSale?           @relation(fields: [posSaleId], references: [id], onDelete: Restrict)
   shippingAddress   Address?           @relation(fields: [shippingAddressId], references: [id], onDelete: SetNull)
   items             OrderItem[]
   payments          Payment[]
@@ -712,6 +716,8 @@ model PosSale {
   customerProfile CustomerProfile? @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
   items         PosSaleItem[]
   membershipAccrual MembershipAccrual?
+  // The parcel of a PR giveaway sent by courier.
+  delivery      Order?
 
   @@unique([staffId, clientSaleId])
   @@index([staffId])

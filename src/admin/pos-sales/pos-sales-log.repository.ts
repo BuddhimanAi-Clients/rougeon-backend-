@@ -45,6 +45,7 @@ export function findPosSale(id: string) {
     include: {
       staff: { select: { id: true, name: true, email: true, role: true } },
       customerProfile: { select: { id: true, fullName: true, normalizedPhone: true } },
+      delivery: { select: { id: true, orderNumber: true, status: true } },
       items: {
         include: {
           variant: { include: { product: { select: { id: true, name: true, slug: true } } } },

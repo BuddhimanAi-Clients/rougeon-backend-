@@ -28,6 +28,7 @@ import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { posReceiptEmail } from '../../shared/email/email-templates.js';
 import { logger } from '../../configs/logger.config.js';
+import { createPrDeliveryOrder, resolvePrDelivery, serializePrDelivery, type PrDeliveryInput } from '../../shared/shipping/pr-delivery.js';
 import { resolvePosPayment, type SplitInput } from './payment-split.js';
 
 export type CreateSaleInput = {
@@ -50,6 +51,8 @@ export type ManualDiscountInput = {
   amount?: string | undefined;
   reason: string;
   recipient?: string | undefined;
+  /** Only for PR: send it by courier instead of handing it over. */
+  delivery?: PrDeliveryInput | undefined;
 };
 
 /**
@@ -131,6 +134,7 @@ function primaryProductImage(images: Prisma.JsonValue) {
 function serializeSale(sale: StoredSale) {
   return {
     ...sale,
+    delivery: serializePrDelivery(sale.delivery),
     subtotal: sale.subtotal.toFixed(2),
     merchandiseDiscount: sale.merchandiseDiscount.toFixed(2),
     membershipDiscountPercent: sale.membershipDiscountPercent.toFixed(2),
@@ -218,6 +222,10 @@ async function createSaleWithInventoryPolicy(
   }
 
   const saleNumber = generateSaleNumber();
+  // Asked before the transaction, so a slow courier never holds the stock lock.
+  const prDelivery = !offlineInput && input.manualDiscount?.kind === 'pr' && input.manualDiscount.delivery
+    ? await resolvePrDelivery(input.manualDiscount.delivery)
+    : null;
 
   try {
     return await prisma.$transaction(async (transaction) => {
@@ -401,6 +409,8 @@ async function createSaleWithInventoryPolicy(
         await markSaleNeedsReview(transaction, createdSale.id);
       }
 
+      const delivery = prDelivery ? await createPrDeliveryOrder(transaction, createdSale, prDelivery) : null;
+
       if (manual) {
         logger.info(isPr ? 'POS PR giveaway recorded' : 'POS manual discount given', {
           saleId: createdSale.id,
@@ -409,6 +419,7 @@ async function createSaleWithInventoryPolicy(
           percent: manualDiscount.percent.toFixed(2),
           amount: manualDiscount.amount.toFixed(2),
           recipient: manual.recipient,
+          ...(delivery ? { deliveryOrder: delivery.orderNumber } : {}),
           reason: manual.reason,
         });
       }
@@ -470,7 +481,7 @@ async function createSaleWithInventoryPolicy(
       }
 
       return {
-        sale: { ...createdSale, needsReview },
+        sale: { ...createdSale, delivery, needsReview },
         replayed: false,
       };
     });

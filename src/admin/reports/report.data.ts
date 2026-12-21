@@ -43,7 +43,7 @@ export type SaleLine = {
   paymentMethod: string;
 };
 
-export type GiveawayLine = Omit<SaleLine, 'profit' | 'paymentMethod'> & { recipient: string; reason: string };
+export type GiveawayLine = Omit<SaleLine, 'profit' | 'paymentMethod'> & { recipient: string; reason: string; sentBy: string; deliveryFee: number };
 
 const ZERO_TIME = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
 export const isoDays = (from: string, to: string) => Math.round((ZERO_TIME(to) - ZERO_TIME(from)) / 86_400_000) + 1;
@@ -129,7 +129,7 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
     }),
     prisma.posSale.findMany({
       where: { createdAt: { gte: start, lt: end } },
-      include: { items: true, customerProfile: { select: { id: true, fullName: true, normalizedPhone: true } } },
+      include: { items: true, customerProfile: { select: { id: true, fullName: true, normalizedPhone: true } }, delivery: { select: { orderNumber: true, status: true, shippingDeliveryFee: true, shippingPickupFee: true } } },
       orderBy: { createdAt: 'asc' },
     }),
     prisma.productVariant.findMany({
@@ -143,7 +143,7 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
       orderBy: { paidAt: 'asc' },
     }),
     prisma.order.findMany({ where: { refundCompletedAt: { gte: start, lt: end } }, select: { orderNumber: true, refundAmount: true, refundReason: true, refundCompletedAt: true, refundReference: true, total: true } }),
-    prisma.order.findMany({ where: { status: OrderStatus.cancelled, createdAt: { gte: start, lt: end } }, select: { orderNumber: true, total: true, createdAt: true, paymentStatus: true, refundStatus: true, refundAmount: true, guestName: true, customerProfile: { select: { fullName: true } } } }),
+    prisma.order.findMany({ where: { status: OrderStatus.cancelled, posSaleId: null, createdAt: { gte: start, lt: end } }, select: { orderNumber: true, total: true, createdAt: true, paymentStatus: true, refundStatus: true, refundAmount: true, guestName: true, customerProfile: { select: { fullName: true } } } }),
     prisma.customerProfile.count({ where: { createdAt: { gte: start, lt: end } } }),
   ]);
 
@@ -196,16 +196,18 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
     });
   }
 
-  const posRows: Array<{ at: Date; saleNumber: string; cashier: string; customer: string; phone: string; paymentMethod: string; items: number; units: number; subtotal: number; memberDiscount: number; manualDiscount: number; manualReason: string; total: number; cash: number; qr: number; pr: boolean; prRecipient: string; needsReview: boolean }> = [];
+  const posRows: Array<{ at: Date; saleNumber: string; cashier: string; customer: string; phone: string; paymentMethod: string; items: number; units: number; subtotal: number; memberDiscount: number; manualDiscount: number; manualReason: string; total: number; cash: number; qr: number; pr: boolean; prCancelled: boolean; prRecipient: string; needsReview: boolean }> = [];
   for (const sale of posSales) {
     const pr = sale.manualDiscountKind === 'pr';
+    // A PR parcel that was cancelled or came back put its items back in stock.
+    const prCancelled = pr && sale.delivery?.status === OrderStatus.cancelled;
     const customer = sale.customerProfile?.fullName ?? 'Walk-in';
     const paymentMethod = pr ? 'PR giveaway' : sale.paymentMethod === 'split' ? 'Cash + QR' : sale.paymentMethod === 'qr' ? 'QR' : 'Cash';
     posRows.push({
       at: sale.createdAt, saleNumber: sale.saleNumber, cashier: sale.cashierName, customer, phone: sale.customerProfile?.normalizedPhone ?? '', paymentMethod,
       items: sale.items.length, units: sale.items.reduce((sum, item) => sum + item.qty, 0), subtotal: toPaisa(sale.subtotal), memberDiscount: toPaisa(sale.merchandiseDiscount),
       manualDiscount: toPaisa(sale.manualDiscountAmount), manualReason: sale.manualDiscountReason ?? '', total: toPaisa(sale.total), cash: toPaisa(sale.cashAmount), qr: toPaisa(sale.qrAmount),
-      pr, prRecipient: sale.prRecipient ?? '', needsReview: sale.needsReview,
+      pr, prCancelled, prRecipient: sale.prRecipient ?? '', needsReview: sale.needsReview,
     });
     const afterMember = sale.items.map((item) => toPaisa(item.price) * item.qty - toPaisa(item.discountAmount));
     const manualShares = allocate(toPaisa(sale.manualDiscountAmount), afterMember);
@@ -220,7 +222,13 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
         unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: toPaisa(item.discountAmount), manualDiscount: manualShares[index]!, net,
         unitCost: cost.unitCost, cost: totalCost, costSource: cost.source, customer, staff: sale.cashierName,
       };
-      if (pr) giveaways.push({ ...base, recipient: sale.prRecipient ?? '', reason: sale.manualDiscountReason ?? '' });
+      if (prCancelled) return;
+      if (pr) giveaways.push({
+        ...base, recipient: sale.prRecipient ?? '', reason: sale.manualDiscountReason ?? '',
+        sentBy: sale.delivery ? `Courier (${sale.delivery.orderNumber})` : 'Handed over',
+        // One fee per parcel, on its first line, so the column adds up.
+        deliveryFee: sale.delivery && index === 0 ? toPaisa(sale.delivery.shippingDeliveryFee.plus(sale.delivery.shippingPickupFee)) : 0,
+      });
       else lines.push({ ...base, profit: totalCost === null ? null : net - totalCost, paymentMethod });
     });
   }

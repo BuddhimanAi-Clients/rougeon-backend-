@@ -153,6 +153,7 @@ export function computeReport(data: PeriodData) {
   const staff = new Map<string, { tickets: number; units: number; net: number; discounts: number; pr: number; prUnits: number }>();
   for (const row of data.posRows) {
     const entry = staff.get(row.cashier) ?? { tickets: 0, units: 0, net: 0, discounts: 0, pr: 0, prUnits: 0 };
+    if (row.prCancelled) continue;
     if (row.pr) { entry.pr += 1; entry.prUnits += row.units; } else { entry.tickets += 1; entry.units += row.units; entry.net += row.total; entry.discounts += row.manualDiscount + row.memberDiscount; }
     staff.set(row.cashier, entry);
   }
@@ -231,7 +232,7 @@ export function computeReport(data: PeriodData) {
       costCoverage: ratio(all.costedNet, all.net),
       salesWithoutCost: rupees(costMissingSales),
       discounts: { ...discounts, total: Math.round((discounts.offers + discounts.member + discounts.manual) * 100) / 100 },
-      giveaways: { tickets: data.posRows.filter((row) => row.pr).length, units: sum(data.giveaways, (line) => line.qty), retailValue: rupees(sum(data.giveaways, (line) => line.unitPrice * line.qty)), cost: rupees(sum(giveawayCost, (line) => line.cost ?? 0)) },
+      giveaways: { tickets: data.posRows.filter((row) => row.pr && !row.prCancelled).length, units: sum(data.giveaways, (line) => line.qty), retailValue: rupees(sum(data.giveaways, (line) => line.unitPrice * line.qty)), cost: rupees(sum(giveawayCost, (line) => line.cost ?? 0)), deliveryFee: rupees(sum(data.giveaways, (line) => line.deliveryFee)) },
       purchases,
       stock,
       refunds: { count: data.refunds.length, amount: rupees(sum(data.refunds, (row) => row.amount)) },

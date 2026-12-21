@@ -110,6 +110,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
   line('Member discounts (Rs)', s.discounts.member, p.discounts.member, MONEY);
   line('Till discounts (Rs)', s.discounts.manual, p.discounts.manual, MONEY, 'Discounts the cashier gave at the POS.');
   line('PR giveaway pieces', s.giveaways.units, p.giveaways.units, WHOLE, `${s.giveaways.tickets} giveaway tickets, worth Rs ${s.giveaways.retailValue.toLocaleString('en-IN')} at normal price, costing Rs ${s.giveaways.cost.toLocaleString('en-IN')} (known costs).`);
+  line('PR delivery fees (Rs)', s.giveaways.deliveryFee, p.giveaways.deliveryFee, MONEY, 'Courier fees the store pays for PR parcels, at the rate quoted when they were made. Not taken off the profit above.');
   summary.addRow([]);
   section('Buying and stock');
   line('Pieces received from the factory', s.purchases.units, p.purchases.units, WHOLE, `${s.purchases.rejected} pieces rejected at delivery.`);
@@ -197,7 +198,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
     { header: 'Member discount (Rs)', key: 'memberDiscount', format: MONEY, width: 12 }, { header: 'Till discount (Rs)', key: 'manualDiscount', format: MONEY, width: 12 }, { header: 'Discount reason', key: 'manualReason', width: 18 },
     { header: 'Total (Rs)', key: 'total', format: MONEY, width: 12 }, { header: 'Cash (Rs)', key: 'cash', format: MONEY, width: 11 }, { header: 'QR (Rs)', key: 'qr', format: MONEY, width: 11 },
     { header: 'PR giveaway', key: 'pr', width: 9 }, { header: 'PR given to', key: 'prRecipient', width: 16 }, { header: 'Needs review', key: 'needsReview', width: 9 },
-  ], data.posRows.map((row) => ({ ...row, at: local(row.at), subtotal: rupees(row.subtotal), memberDiscount: rupees(row.memberDiscount), manualDiscount: rupees(row.manualDiscount), total: rupees(row.total), cash: rupees(row.cash), qr: rupees(row.qr), pr: row.pr ? 'Yes' : '', needsReview: row.needsReview ? 'Yes' : '' })));
+  ], data.posRows.map((row) => ({ ...row, at: local(row.at), subtotal: rupees(row.subtotal), memberDiscount: rupees(row.memberDiscount), manualDiscount: rupees(row.manualDiscount), total: rupees(row.total), cash: rupees(row.cash), qr: rupees(row.qr), pr: row.prCancelled ? 'Cancelled' : row.pr ? 'Yes' : '', needsReview: row.needsReview ? 'Yes' : '' })));
   table(workbook, 'Payments', [{ header: 'How it was paid', key: 'label', width: 36 }, { header: 'Amount (Rs)', key: 'amount', format: MONEY, width: 16 }], report.payments, 'Money in by payment type. Website amounts include delivery charges.');
 
   // 5. People
@@ -226,7 +227,8 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
     { header: 'Date and time', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Ticket', key: 'reference', width: 16 }, { header: 'Given to', key: 'recipient', width: 18 }, { header: 'Reason', key: 'reason', width: 20 },
     { header: 'Product', key: 'productName', width: 26 }, { header: 'Colour', key: 'color', width: 11 }, { header: 'Size', key: 'size', width: 8 }, { header: 'Pieces', key: 'qty', format: WHOLE, width: 8 },
     { header: 'Normal price (Rs)', key: 'value', format: MONEY, width: 12 }, { header: 'Cost (Rs)', key: 'cost', format: MONEY, width: 12 }, { header: 'Cashier', key: 'staff', width: 14 },
-  ], data.giveaways.map((row) => ({ ...row, at: local(row.at), value: rupees(row.unitPrice * row.qty), cost: row.cost === null ? null : rupees(row.cost) })));
+    { header: 'How it was sent', key: 'sentBy', width: 28 }, { header: 'Delivery fee (Rs)', key: 'deliveryFee', format: MONEY, width: 12 },
+  ], data.giveaways.map((row) => ({ ...row, at: local(row.at), value: rupees(row.unitPrice * row.qty), cost: row.cost === null ? null : rupees(row.cost), deliveryFee: row.deliveryFee ? rupees(row.deliveryFee) : null })));
   table(workbook, 'Stock log', [
     { header: 'Date and time', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Product', key: 'product', width: 26 }, { header: 'Colour', key: 'color', width: 11 }, { header: 'Size', key: 'size', width: 8 }, { header: 'SKU', key: 'sku', width: 22 },
     { header: 'Change', key: 'changeQty', format: '+#,##0;-#,##0;0', width: 9 }, { header: 'Why', key: 'reason', width: 22 }, { header: 'Where', key: 'source', width: 10 }, { header: 'Reference', key: 'referenceId', width: 28 },

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { paginationQueryFields } from '../../shared/http/pagination.js';
+import { prDeliverySchema } from '../../shared/shipping/pr-delivery.schemas.js';
 import {
   MAX_POS_ITEM_QUANTITY,
   MAX_POS_SALE_ITEMS,
@@ -52,6 +53,7 @@ export const manualDiscountSchema = z
     amount: splitAmountSchema.optional(),
     reason: z.string().trim().min(3, 'Give a reason of at least 3 characters').max(300),
     recipient: z.string().trim().min(2).max(120).optional(),
+    delivery: prDeliverySchema.optional(),
   })
   .superRefine((value, context) => {
     if (value.kind === 'pr') {
@@ -69,6 +71,7 @@ export const manualDiscountSchema = z
       context.addIssue({ code: 'custom', path: ['amount'], message: 'The amount must be more than zero' });
     }
     if (value.recipient !== undefined) context.addIssue({ code: 'custom', path: ['recipient'], message: 'A recipient is only recorded for PR giveaways' });
+    if (value.delivery !== undefined) context.addIssue({ code: 'custom', path: ['delivery'], message: 'Only a PR giveaway can be sent by courier here' });
   });
 
 export const saleIdParamsSchema = z.object({
@@ -124,6 +127,9 @@ export const listSalesQuerySchema = z.object({
   ...paginationQueryFields,
 });
 
+export const prReceiversQuerySchema = z.object({ search: z.string().trim().min(1).max(120).optional() });
+
+export type PrReceiversQuery = z.infer<typeof prReceiversQuerySchema>;
 export type SaleIdParams = z.infer<typeof saleIdParamsSchema>;
 export type CreateSaleBody = z.infer<typeof createSaleBodySchema>;
 export type ListSalesQuery = z.infer<typeof listSalesQuerySchema>;

@@ -100,9 +100,10 @@ GET   /api/v1/admin/stock/logs                       view inventory_logs audit t
 
 ### Orders (website) — includes payment verification
 ```
-GET   /api/v1/admin/orders                        list/filter website orders
+GET   /api/v1/admin/orders                        list/filter website orders and PR parcels (kind=web|pr)
 GET   /api/v1/admin/orders/:id                       order detail (includes screenshot)
 PATCH /api/v1/admin/orders/:id/status                  update status, add tracking ref
+PATCH /api/v1/admin/orders/:id/delivery                correct a PR parcel's receiver before it is booked
 GET   /api/v1/admin/orders/pending-payments               filtered: payments.status = pending_verification
 PATCH /api/v1/admin/orders/:id/verify-payment                confirm or reject a payment
 GET   /api/v1/admin/orders/:id/payments/:paymentId/proof     stream the private payment screenshot
@@ -380,6 +381,22 @@ NCM calls `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` on status
 
 NCM can cancel a parcel without adding it to the history, so each check also reads the order details (`GET /api/v1/order`). If NCM's API says nothing at all, an Admin uses `release` after checking the NCM portal. It changes only our side and cancels nothing at NCM.
 
+### PR parcels
+
+A PR giveaway sent by courier from the POS is an order with `posSale` set. It uses the same packing, booking, tracking and
+return steps as a website order, with these differences:
+
+- It is free: no payment row, never counted as a sale, and the courier always collects Rs 0.
+- No customer emails are sent. The Admin panel offers a ready message with the tracking number instead.
+- `PATCH /admin/orders/:id/delivery` (`name, phone, address, branch, deliveryType`) corrects the receiver until the parcel
+  is booked; afterwards it answers `409 PR_PARCEL_ALREADY_SENT`. A website order answers `NOT_A_PR_ORDER`.
+- Status `cancelled` is allowed from `confirmed` or `packed` and puts the stock back.
+
+### Delivery prices
+
+Since December 2026 NCM's rate calculator answers 401 without the vendor token, so `NCM_API_TOKEN` is needed for
+delivery prices at checkout too, not only for booking. A failed price is logged as `NCM delivery rate failed`.
+
 ## Website photos
 
 The storefront's fixed photos (lookbook, story, Instagram grid, sale banners,
@@ -460,7 +477,7 @@ Accepting more than the supplier still owes returns `422 OVER_RECEIPT` unless `a
 ## PR giveaways and manual discounts (December 2026)
 
 - `GET /admin/dashboards/sales` leaves PR giveaways out of `totalSales`, `saleCount`, `unitsSold` and best sellers, and adds
-  `prGiveaways {sales, units, value}` (value at selling price) and `discounts {manualSales, manual, member}`.
+  `prGiveaways {sales, units, value, parcels, deliveryFee}` (value at selling price; cancelled parcels are left out) and `discounts {manualSales, manual, member}`.
 - `GET /admin/dashboards/stock-value` answers `{value, units, live:{units,value,variants}, draft:{...}}`.
 - `GET /admin/pos-sales?kind=pr|discount` lists PR giveaways or sales with a manual discount.
 - Stock taken out by a giveaway is logged with reason `pr_giveaway`.

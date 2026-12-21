@@ -130,7 +130,7 @@ test('the overview keeps PR out of sales, reports giveaways and discounts, and v
   assert.equal(overview.body.posSales, 5150);
   assert.equal(overview.body.saleCount, 2, 'PR giveaways are not counted as sales');
   assert.equal(overview.body.unitsSold, 3, 'PR units are not sold units');
-  assert.deepEqual(overview.body.prGiveaways, { sales: 2, units: 4, value: 14000 });
+  assert.deepEqual(overview.body.prGiveaways, { sales: 2, units: 4, value: 14000, parcels: 0, deliveryFee: 0 });
   assert.deepEqual(overview.body.discounts, { manualSales: 2, manual: 850, member: 0 });
 
   const value = await api('/admin/dashboards/stock-value', { cookie: adminCookie });

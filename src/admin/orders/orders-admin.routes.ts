@@ -5,6 +5,7 @@ import {
   listOrdersQuerySchema,
   orderIdParamsSchema,
   refundOrderBodySchema,
+  updateDeliveryBodySchema,
   updateOrderStatusBodySchema,
   verifyPaymentBodySchema,
 } from './orders-admin.schemas.js';
@@ -16,5 +17,6 @@ ordersAdminRouter.get('/pending-payments', validateRequest({ query: listOrdersQu
 ordersAdminRouter.get('/:id', validateRequest({ params: orderIdParamsSchema }), orderController.getOrder);
 ordersAdminRouter.get('/:id/payments/:paymentId/proof', orderController.getPaymentProof);
 ordersAdminRouter.patch('/:id/status', validateRequest({ params: orderIdParamsSchema, body: updateOrderStatusBodySchema }), orderController.updateOrderStatus);
+ordersAdminRouter.patch('/:id/delivery', validateRequest({ params: orderIdParamsSchema, body: updateDeliveryBodySchema }), orderController.updateDelivery);
 ordersAdminRouter.patch('/:id/verify-payment', validateRequest({ params: orderIdParamsSchema, body: verifyPaymentBodySchema }), orderController.verifyPayment);
 ordersAdminRouter.patch('/:id/refund', validateRequest({ params: orderIdParamsSchema, body: refundOrderBodySchema }), orderController.refundCodOrder);

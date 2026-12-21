@@ -1,5 +1,6 @@
 import { envVariables } from '../../configs/env.config.js';
 import { AppError } from '../../shared/errors/app-error.js';
+import { serializePrDelivery } from '../../shared/shipping/pr-delivery.js';
 import { getReceiptBySaleIdAndStaffId } from './receipts.repository.js';
 
 export async function getReceiptForStaff(
@@ -55,6 +56,8 @@ export async function getReceiptForStaff(
     customer: receipt.customerProfile
       ? { name: receipt.customerProfile.fullName, phone: receipt.customerProfile.normalizedPhone }
       : null,
+    // A PR giveaway sent by courier: printed as the slip to pack by.
+    delivery: serializePrDelivery(receipt.delivery),
     storeInfo: {
       name: envVariables.STORE_NAME,
       address: envVariables.STORE_ADDRESS,

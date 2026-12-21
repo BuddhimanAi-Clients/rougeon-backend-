@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { validatedBody, validatedParams, validatedQuery } from '../../shared/validation/validation.middleware.js';
-import type { ListOrdersQuery, OrderIdParams, RefundOrderBody, UpdateOrderStatusBody, VerifyPaymentBody } from './orders-admin.schemas.js';
+import type { ListOrdersQuery, OrderIdParams, RefundOrderBody, UpdateDeliveryBody, UpdateOrderStatusBody, VerifyPaymentBody } from './orders-admin.schemas.js';
 import * as orderService from './orders-admin.service.js';
 
 export const listOrders: RequestHandler = async (request, response) => {
@@ -25,6 +25,9 @@ export const updateOrderStatus: RequestHandler = async (request, response) => {
       validatedBody<UpdateOrderStatusBody>(request),
     ),
   });
+};
+export const updateDelivery: RequestHandler = async (request, response) => {
+  response.status(200).json({ data: await orderService.updateDelivery(validatedParams<OrderIdParams>(request).id, validatedBody<UpdateDeliveryBody>(request)) });
 };
 export const verifyPayment: RequestHandler = async (request, response) => {
   response.status(200).json({

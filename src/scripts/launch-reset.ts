@@ -15,8 +15,8 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 /** Emptied completely. Listed children before parents; TRUNCATE without CASCADE fails if a kept table points at one. */
 export const WIPED_TABLES = [
   'membership_accruals', 'customer_membership_years', 'membership_signup_claims',
-  'pos_sale_items', 'pos_sales',
   'shipment_events', 'shipments', 'payments', 'order_items', 'orders',
+  'pos_sale_items', 'pos_sales',
   'cart_items', 'carts', 'wishlist_items', 'addresses', 'customer_profiles',
   'inventory_logs', 'product_imports',
   'supplier_payments', 'supplier_return_items', 'supplier_returns', 'goods_receipt_items', 'goods_receipts', 'purchase_order_items', 'purchase_orders', 'suppliers',

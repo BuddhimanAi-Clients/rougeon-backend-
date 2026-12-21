@@ -3,11 +3,13 @@ import { validateRequest } from '../../shared/validation/validation.middleware.j
 import {
   createSaleController,
   getSale,
+  listPrReceivers,
   listSales,
 } from './sales.controller.js';
 import {
   createSaleBodySchema,
   listSalesQuerySchema,
+  prReceiversQuerySchema,
   saleIdParamsSchema,
 } from './sales.schemas.js';
 
@@ -23,6 +25,12 @@ salesRouter.get(
   '/',
   validateRequest({ query: listSalesQuerySchema }),
   listSales,
+);
+
+salesRouter.get(
+  '/pr-receivers',
+  validateRequest({ query: prReceiversQuerySchema }),
+  listPrReceivers,
 );
 
 salesRouter.get(

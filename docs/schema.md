@@ -340,7 +340,7 @@ Logged-in only. Unique on `(userId, variantId)`.
 ## Order Tables (website)
 
 ### orders
-Website orders — guest or logged-in. Delivery details, prices, discounts and fees are snapshotted at checkout.
+Website orders — guest or logged-in — and PR giveaways sent by courier. Delivery details, prices, discounts and fees are snapshotted at checkout.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -369,6 +369,7 @@ Website orders — guest or logged-in. Delivery details, prices, discounts and f
 | shippingAddressId | FK → addresses.id, nullable | saved address chosen by a logged-in user |
 | guestName, guestEmail, guestPhone, guestFullAddress, guestCity | nullable | delivery snapshot (filled for both guest and logged-in checkout) |
 | trackingRef | string, nullable | courier tracking reference |
+| posSaleId | FK → pos_sales.id, nullable, unique | set on a PR giveaway sent by courier; the stock left with that sale, and the order is free |
 | createdAt | datetime | |
 
 ### order_items

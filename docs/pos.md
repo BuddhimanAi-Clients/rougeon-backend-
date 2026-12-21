@@ -253,3 +253,20 @@ A sale can carry `customerProfileId`; the server then applies that member's tier
 - `reason` (3–300 characters) is always required and is kept with the sale and the cashier's name.
 - Sales and receipts return `manualDiscountKind`, `manualDiscountPercent`, `manualDiscountAmount`,
   `manualDiscountReason`, `prRecipient`; the receipt has `manualDiscount {kind, percent, amount, recipient}`.
+
+### Sending a PR giveaway by courier
+
+A `pr` discount takes an optional `delivery` when the receiver is not in the store:
+
+```json
+{ "kind": "pr", "recipient": "@everest.styles", "reason": "Influencer seeding",
+  "delivery": { "name": "Asha Rai", "phone": "9812345678", "address": "Near the stupa gate, ward 6",
+                "branch": "CHABAHIL", "deliveryType": "Door2Door" } }
+```
+
+- `branch` is a name from `GET /shipping/branches`; `deliveryType` is `Door2Door` (home) or `Door2Branch` (collect at the branch).
+- The sale and a linked order (`PR-YYYYMMDD-…`, status `confirmed`) are created together. The stock leaves once, with
+  the sale. The receiver pays nothing and the courier collects nothing; the order keeps the courier fee the store pays.
+- The Admin packs it and books Nepal Can Move from the same order pages as a website order (see `admin.md`).
+- Sale detail, the sales list and the receipt return `delivery` (order number, status, tracking number, address).
+- `GET /api/v1/pos/sales/pr-receivers?search=` lists people PR was sent to before, for filling the form in one tap.

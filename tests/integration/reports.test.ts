@@ -91,7 +91,7 @@ test('the report adds up sales, profit, discounts and giveaways', async () => {
   assert.equal(summary.costCoverage, 1);
   assert.equal(summary.shippingCharged, 150);
   assert.deepEqual(summary.discounts, { offers: 0, member: 200, manual: 400, total: 600 });
-  assert.deepEqual(summary.giveaways, { tickets: 1, units: 1, retailValue: 2000, cost: 900 });
+  assert.deepEqual(summary.giveaways, { tickets: 1, units: 1, retailValue: 2000, cost: 900, deliveryFee: 0 });
   assert.equal(summary.purchases.units, 4);
   assert.equal(summary.purchases.rejected, 1);
   assert.equal(summary.purchases.value, 4400);

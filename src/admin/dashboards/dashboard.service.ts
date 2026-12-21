@@ -39,11 +39,12 @@ function boundaries(query: DashboardSalesQuery) {
 
 export async function sales(query: DashboardSalesQuery) {
   const { label, start, end } = boundaries(query);
-  const [aggregate, products, giveaways, discounts] = await Promise.all([
+  const [aggregate, products, giveaways, discounts, giveawayDelivery] = await Promise.all([
     dashboardRepository.aggregateSales(start, end),
     dashboardRepository.aggregateProductSales(start, end),
     dashboardRepository.aggregateGiveaways(start, end),
     dashboardRepository.aggregateDiscounts(start, end),
+    dashboardRepository.aggregateGiveawayDelivery(start, end),
   ]);
   const total = aggregate.webTotal.plus(aggregate.posTotal);
   const byName = new Map<string, { productName: string; productImageUrl: string | null; posUnits: number; webUnits: number; posRevenue: Prisma.Decimal; webRevenue: Prisma.Decimal }>();
@@ -64,7 +65,7 @@ export async function sales(query: DashboardSalesQuery) {
     unitsSold: [...byName.values()].reduce((sum, row) => sum + row.posUnits + row.webUnits, 0),
     topProducts,
     // PR giveaways: free at the till, so not in sales or units sold.
-    prGiveaways: { sales: giveaways.sales, units: giveaways.units, value: Number(giveaways.value.toFixed(2)) },
+    prGiveaways: { sales: giveaways.sales, units: giveaways.units, value: Number(giveaways.value.toFixed(2)), parcels: giveawayDelivery.parcels, deliveryFee: Number(giveawayDelivery.fee.toFixed(2)) },
     discounts: { manualSales: discounts.sales, manual: Number(discounts.manual.toFixed(2)), member: Number(discounts.member.toFixed(2)) },
   };
 }

@@ -1,4 +1,5 @@
 import { prisma } from '../../configs/database.config.js';
+import { prDeliverySelect } from '../../shared/shipping/pr-delivery.js';
 
 export function getReceiptBySaleIdAndStaffId(
   saleId: string,
@@ -26,6 +27,7 @@ export function getReceiptBySaleIdAndStaffId(
       manualDiscountAmount: true,
       prRecipient: true,
       total: true,
+      delivery: { select: prDeliverySelect },
       customerProfile: { select: { fullName: true, normalizedPhone: true } },
       items: {
         orderBy: { id: 'asc' },
