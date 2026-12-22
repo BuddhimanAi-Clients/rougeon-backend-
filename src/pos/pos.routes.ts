@@ -18,6 +18,8 @@ posRouter.get('/', (_request, response) => {
     status: 'available',
     // The till attaches a customer to an offline sale only when the server will keep it.
     offlineCustomers: true,
+    // The till offers a sale without customer details only when the server accepts one.
+    walkInSales: true,
   });
 });
 

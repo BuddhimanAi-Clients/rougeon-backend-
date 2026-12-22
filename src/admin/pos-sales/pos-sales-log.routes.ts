@@ -1,11 +1,15 @@
 import { Router } from 'express';
 import { validateRequest } from '../../shared/validation/validation.middleware.js';
 import * as posSalesController from './pos-sales-log.controller.js';
-import { listPosSalesQuerySchema, posSaleIdParamsSchema } from './pos-sales-log.schemas.js';
+import { saleCustomerBodySchema } from '../../pos/sales/sales.schemas.js';
+import { listPosSalesQuerySchema, pastSaleBodySchema, pastSalePreviewBodySchema, posSaleIdParamsSchema } from './pos-sales-log.schemas.js';
 
 export const posSalesLogRouter = Router();
 
 posSalesLogRouter.get('/', validateRequest({ query: listPosSalesQuerySchema }), posSalesController.listPosSales);
+posSalesLogRouter.post('/past/preview', validateRequest({ body: pastSalePreviewBodySchema }), posSalesController.previewPastSale);
+posSalesLogRouter.post('/past', validateRequest({ body: pastSaleBodySchema }), posSalesController.addPastSale);
+posSalesLogRouter.patch('/:id/customer', validateRequest({ params: posSaleIdParamsSchema, body: saleCustomerBodySchema }), posSalesController.setCustomer);
 posSalesLogRouter.patch(
   '/:id/resolve-review',
   validateRequest({ params: posSaleIdParamsSchema }),

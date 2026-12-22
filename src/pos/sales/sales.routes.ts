@@ -1,15 +1,18 @@
 import { Router } from 'express';
+import { requireRole } from '../../shared/auth/auth.middleware.js';
 import { validateRequest } from '../../shared/validation/validation.middleware.js';
 import {
   createSaleController,
   getSale,
   listPrReceivers,
   listSales,
+  setCustomer,
 } from './sales.controller.js';
 import {
   createSaleBodySchema,
   listSalesQuerySchema,
   prReceiversQuerySchema,
+  saleCustomerBodySchema,
   saleIdParamsSchema,
 } from './sales.schemas.js';
 
@@ -37,4 +40,12 @@ salesRouter.get(
   '/:id',
   validateRequest({ params: saleIdParamsSchema }),
   getSale,
+);
+
+// Only an admin changes a finished sale's customer.
+salesRouter.patch(
+  '/:id/customer',
+  requireRole(['admin']),
+  validateRequest({ params: saleIdParamsSchema, body: saleCustomerBodySchema }),
+  setCustomer,
 );

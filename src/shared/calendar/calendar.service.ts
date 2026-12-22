@@ -40,6 +40,11 @@ export function localDateParts(date = new Date()): CalendarDate {
 
 export function membershipYear(date = new Date()) { return localDateParts(date).year; }
 
+/** A date (YYYY-MM-DD) and time (HH:mm) on the shop's clock. */
+export function localDateTime(date: string, time: string) {
+  return fromZonedTime(`${date}T${time}:00`, envVariables.BUSINESS_TIMEZONE);
+}
+
 export function localDayBounds(value: CalendarDate) {
   const start = fromZonedTime(`${iso(value)}T00:00:00`, envVariables.BUSINESS_TIMEZONE);
   const next = new Date(Date.UTC(value.year, value.month - 1, value.day + 1));

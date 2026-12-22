@@ -43,6 +43,7 @@ export async function syncQueuedSales(
         paymentMethod: queuedSale.paymentMethod,
         ...(queuedSale.split ? { split: queuedSale.split } : {}),
         ...(queuedSale.customerProfileId ? { customerProfileId: queuedSale.customerProfileId } : {}),
+        ...(queuedSale.customerProfileId ? {} : { walkIn: true, walkInName: queuedSale.walkInName, walkInPhone: queuedSale.walkInPhone }),
         applyMembershipDiscount: queuedSale.applyMembershipDiscount,
         discountWaiverReason: queuedSale.discountWaiverReason,
       });

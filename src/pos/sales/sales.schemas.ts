@@ -13,7 +13,7 @@ export const saleItemSchema = z.object({
 
 export const posPaymentMethodSchema = z.enum(['cash', 'qr', 'split']);
 
-const splitAmountSchema = z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/, 'Must be an amount with at most two decimal places');
+export const splitAmountSchema = z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/, 'Must be an amount with at most two decimal places');
 
 // Part cash, part QR. The server checks the two add up to its own total.
 export const splitPaymentSchema = z.object({
@@ -74,6 +74,19 @@ export const manualDiscountSchema = z
     if (value.delivery !== undefined) context.addIssue({ code: 'custom', path: ['delivery'], message: 'Only a PR giveaway can be sent by courier here' });
   });
 
+/** What someone who gave no profile did share, if anything. */
+export const walkInFields = {
+  walkInName: z.string().trim().min(1).max(120).optional(),
+  walkInPhone: z.string().trim().min(5).max(32).optional(),
+};
+
+/** Link a profile, or note a name or number (empty clears them). */
+export const saleCustomerBodySchema = z.union([
+  z.object({ customerProfileId: z.string().trim().min(1).max(128) }).strict(),
+  z.object({ walkInName: z.string().trim().max(120), walkInPhone: z.string().trim().max(32) }).strict(),
+]);
+export type SaleCustomerBody = z.infer<typeof saleCustomerBodySchema>;
+
 export const saleIdParamsSchema = z.object({
   id: z.string().trim().min(1).max(128),
 });
@@ -85,6 +98,10 @@ export const createSaleBodySchema = z
     split: splitPaymentSchema.optional(),
     // Required for a sale; optional for a PR giveaway to someone who is not a member.
     customerProfileId: z.string().trim().min(1).max(128).optional(),
+    // The customer chose not to give any details. Said explicitly, so a till
+    // that merely forgot to ask is still refused.
+    walkIn: z.boolean().default(false),
+    ...walkInFields,
     // The subtotal on the cashier's screen, so a sale that starts or ends
     // mid-ticket never changes the amount after the customer has paid.
     expectedSubtotal: splitAmountSchema.optional(),
@@ -100,7 +117,13 @@ export const createSaleBodySchema = z
   })
   .superRefine((value, context) => {
     refineSplitPayment(value, context);
-    if (!value.customerProfileId && value.manualDiscount?.kind !== 'pr') {
+    if (value.walkIn && value.customerProfileId) {
+      context.addIssue({ code: 'custom', path: ['walkIn'], message: 'A sale has either a customer or no customer details' });
+    }
+    if (!value.walkIn && (value.walkInName || value.walkInPhone)) {
+      context.addIssue({ code: 'custom', path: ['walkIn'], message: 'A name or number is only noted on a sale without a customer profile' });
+    }
+    if (!value.customerProfileId && !value.walkIn && value.manualDiscount?.kind !== 'pr') {
       context.addIssue({ code: 'custom', path: ['customerProfileId'], message: 'Select a customer for this sale' });
     }
     if (value.manualDiscount?.kind === 'pr' && value.paymentMethod === 'split') {
@@ -128,6 +151,8 @@ export const createSaleBodySchema = z
 
 export const listSalesQuerySchema = z.object({
   ...paginationQueryFields,
+  // unknown: sales without a customer profile. An admin sees every cashier's.
+  customer: z.enum(['unknown']).optional(),
 });
 
 export const prReceiversQuerySchema = z.object({ search: z.string().trim().min(1).max(120).optional() });

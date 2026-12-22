@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
 import { paginationArgs } from '../../shared/http/pagination.js';
+import { unknownCustomerWhere } from '../../pos/sales/sales.repository.js';
 import type { ListPosSalesQuery } from './pos-sales-log.schemas.js';
 import { localDayBounds } from '../../shared/calendar/calendar.service.js';
 
@@ -16,6 +17,8 @@ function saleWhere(query: ListPosSalesQuery): Prisma.PosSaleWhereInput {
     ...(query.needsReview !== undefined
       ? { needsReview: query.needsReview }
       : {}),
+    ...(query.customer === 'unknown' ? { AND: unknownCustomerWhere } : {}),
+    ...(query.entry === 'past' ? { recordedAt: { not: null } } : {}),
     ...(query.saleNumber
       ? { saleNumber: { contains: query.saleNumber, mode: 'insensitive' as const } }
       : {}),
@@ -30,6 +33,7 @@ export async function listPosSales(query: ListPosSalesQuery) {
       where,
       include: {
         staff: { select: { id: true, name: true, email: true, role: true } },
+        customerProfile: { select: { id: true, fullName: true, normalizedPhone: true } },
         _count: { select: { items: true } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

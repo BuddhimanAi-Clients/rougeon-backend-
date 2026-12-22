@@ -512,3 +512,28 @@ Accepting more than the supplier still owes returns `422 OVER_RECEIPT` unless `a
 - `GET /admin/dashboards/stock-value` answers `{value, units, live:{units,value,variants}, draft:{...}}`.
 - `GET /admin/pos-sales?kind=pr|discount` lists PR giveaways or sales with a manual discount.
 - Stock taken out by a giveaway is logged with reason `pr_giveaway`.
+
+## Past sales and unknown customers (December 2026)
+
+```
+POST  /api/v1/admin/pos-sales/past/preview   total, stock effect, problems and warnings; saves nothing
+POST  /api/v1/admin/pos-sales/past           record an in-store sale of an earlier time
+PATCH /api/v1/admin/pos-sales/:id/customer   add the customer to a sale made without one (see pos.md)
+POST  /api/v1/admin/customers                register a customer
+GET   /api/v1/admin/pos-sales?customer=unknown&entry=past
+```
+
+Body of a past sale: `date` (YYYY-MM-DD) and `time` (HH:mm) on the shop's clock, `items` (`variantId`, `qty`, optional
+`price` really charged per unit), `paymentMethod` + `split`, `requestId`, `expectedTotal`, and optionally `customerProfileId`
+(or `walkInName` / `walkInPhone`), `applyMembershipDiscount`, `soldById`, `reduceStock` (default true), `note`, `confirmed`.
+
+- `createdAt` is the time of the sale, so dashboards and reports count it on that day. `recordedAt`, `recordedByName` and
+  `recordedNote` say when and by whom it was entered.
+- Prices are those of offers live at that time. A typed `price` is final (no member discount on it) and needs a `note`.
+- Stock is taken now and never goes below zero (`409 INSUFFICIENT_STOCK`). With `reduceStock: false` only the sale is
+  recorded, for items already taken out by a hand correction.
+- Refused: a future time, a sale over five years old, a split that does not add up, a total other than `expectedTotal`.
+- Warnings must be sent back in `confirmed`, or the answer is `409 PAST_SALE_NEEDS_CONFIRMATION`: `STOCK_COUNTED_LATER`
+  (stock corrected or first entered after the sale), `POSSIBLE_DUPLICATE` (same items already sold that day), `OLD_DATE`
+  (over 30 days).
+- The same `requestId` returns the sale already saved. No receipt email is sent.

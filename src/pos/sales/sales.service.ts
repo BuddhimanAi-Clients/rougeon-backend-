@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { EmailKind, MembershipAccrualSource, Prisma, type PosPaymentMethod } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
+import { envVariables } from '../../configs/env.config.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { paginatedResult } from '../../shared/http/pagination.js';
 import { changeInventory } from '../../shared/inventory/inventory.service.js';
@@ -14,10 +15,12 @@ import {
   getByClientSaleIdInTransaction,
   getById,
   getBySaleNumberInTransaction,
-  getByStaffId,
+  getCountsAfter,
+  getSalesWithVariant,
   getStaffForSale,
   getVariantsForSale,
   lockOfflineSaleKey,
+  listSales,
   lockSaleVariants,
   markSaleNeedsReview,
 } from './sales.repository.js';
@@ -26,6 +29,8 @@ import { accrueMembership, membershipSnapshot, quoteMembership } from '../../sha
 import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/membership/discount.js';
 import { memberAlternatives, priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
+import { walkInPhone } from '../../shared/customers/customer.service.js';
+import { localDateParts, localDayBounds } from '../../shared/calendar/calendar.service.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { posReceiptEmail } from '../../shared/email/email-templates.js';
 import { logger } from '../../configs/logger.config.js';
@@ -47,7 +52,55 @@ export type CreateSaleInput = {
   /** The same id is the same attempt: it returns the sale already recorded. */
   requestId?: string | undefined;
   manualDiscount?: ManualDiscountInput | undefined;
+  /** The customer gave no profile; a name or number may still be noted. */
+  walkIn?: boolean;
+  walkInName?: string | undefined;
+  walkInPhone?: string | undefined;
 };
+
+export const PAST_SALE_WARNINGS = ['STOCK_COUNTED_LATER', 'POSSIBLE_DUPLICATE', 'OLD_DATE'] as const;
+export type PastSaleWarningCode = (typeof PAST_SALE_WARNINGS)[number];
+type PastSaleNotice<Code extends string> = { code: Code; message: string; variantId?: string };
+
+/** A sale that happened earlier and is entered by an admin now. */
+export type CreatePastSaleInput = CreateSaleInput & {
+  past: {
+    occurredAt: Date;
+    recordedBy: { id: string; name: string };
+    note?: string | undefined;
+    /** False: the items were already taken out of the count, so only the sale is recorded. */
+    reduceStock: boolean;
+    /** What each unit was really sold for, when that differs from today's price. */
+    prices: Map<string, string>;
+    /** Warnings the admin has read and accepted. */
+    confirmed: PastSaleWarningCode[];
+    /** The total the admin saw. */
+    expectedTotal?: string | undefined;
+    dryRun?: boolean;
+  };
+};
+
+export type PastSalePreview = {
+  occurredAt: Date;
+  lines: { variantId: string; productName: string; sku: string; size: string; color: string; qty: number; systemPrice: string; price: string; stockQty: number; stockAfter: number; lineTotal: string }[];
+  subtotal: string;
+  memberDiscount: string;
+  memberPercent: string;
+  entitledDiscount: string;
+  total: string;
+  problems: PastSaleNotice<'INSUFFICIENT_STOCK'>[];
+  warnings: PastSaleNotice<PastSaleWarningCode>[];
+};
+
+/** Thrown inside the transaction, so a preview runs the real rules and leaves nothing behind. */
+class PreviewReady extends Error {
+  constructor(readonly preview: PastSalePreview) { super('Past sale preview'); }
+}
+
+const OLD_SALE_DAYS = 30;
+const DAY = 86_400_000;
+const MAX_PAST_DAYS = 5 * 366;
+const shopTime = (date: Date) => date.toLocaleString('en-GB', { timeZone: envVariables.BUSINESS_TIMEZONE, day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 
 export type ManualDiscountInput = {
   kind: 'discount' | 'pr';
@@ -186,8 +239,10 @@ function assertIdempotentReplayMatches(
 export async function listSalesForStaff(
   staffId: string,
   query: ListSalesQuery,
+  isAdmin = false,
 ) {
-  const [sales, total] = await getByStaffId(staffId, query);
+  // An admin fills in customer details for the whole shop, so that list is not only their own sales.
+  const [sales, total] = await listSales(isAdmin && query.customer === 'unknown' ? undefined : staffId, query);
   return paginatedResult(
     sales.map((sale) => ({
       ...sale,
@@ -201,7 +256,8 @@ export async function listSalesForStaff(
   );
 }
 
-export async function getSaleDetail(saleId: string, staffId: string) {
+/** Without a staffId: any cashier's sale, for an admin. */
+export async function getSaleDetail(saleId: string, staffId: string | undefined) {
   const sale = await getById(saleId, staffId);
 
   if (!sale) {
@@ -211,14 +267,64 @@ export async function getSaleDetail(saleId: string, staffId: string) {
   return serializeSale(sale);
 }
 
+/** Reasons to stop and look before a past sale is saved. */
+async function pastSaleWarnings(
+  transaction: Prisma.TransactionClient,
+  past: CreatePastSaleInput['past'],
+  lines: { variantId: string; productName: string; variantSize: string; variantColor: string; qty: number }[],
+) {
+  const warnings: PastSalePreview['warnings'] = [];
+  if (past.reduceStock) {
+    const counts = await getCountsAfter(transaction, lines.map((line) => line.variantId), past.occurredAt);
+    for (const count of counts) {
+      const line = lines.find((item) => item.variantId === count.variantId);
+      if (!line) continue;
+      const name = `${line.productName} (${line.variantSize}, ${line.variantColor})`;
+      warnings.push({
+        code: 'STOCK_COUNTED_LATER',
+        variantId: count.variantId,
+        message: count.reason === 'initial_stock'
+          ? `${name} was added to the system on ${shopTime(count.createdAt)}, after this sale. Its stock may already leave this sale out.`
+          : `The stock of ${name} was corrected by hand on ${shopTime(count.createdAt)}, after this sale. This sale may already be taken off.`,
+      });
+    }
+  }
+  const first = lines[0];
+  if (first) {
+    const quantities = new Map(lines.map((line) => [line.variantId, line.qty]));
+    const sameDay = await getSalesWithVariant(transaction, first.variantId, localDayBounds(localDateParts(past.occurredAt)));
+    const same = sameDay.filter((sale) => sale.items.length === lines.length && sale.items.every((item) => quantities.get(item.variantId) === item.qty));
+    if (same.length) {
+      warnings.push({
+        code: 'POSSIBLE_DUPLICATE',
+        message: `${same.length === 1 ? 'A sale' : `${same.length} sales`} with exactly these items ${same.length === 1 ? 'is' : 'are'} already recorded that day: ${same.slice(0, 3).map((sale) => `${shopTime(sale.createdAt)} by ${sale.cashierName}`).join('; ')}.`,
+      });
+    }
+  }
+  const days = Math.floor((Date.now() - past.occurredAt.getTime()) / DAY);
+  if (days > OLD_SALE_DAYS) warnings.push({ code: 'OLD_DATE', message: `This sale is ${days} days old. Reports for that time will change.` });
+  return warnings;
+}
+
+function assertPastDate(occurredAt: Date) {
+  const age = Date.now() - occurredAt.getTime();
+  if (Number.isNaN(age)) throw new AppError(422, 'PAST_SALE_DATE_INVALID', 'Enter a valid date and time');
+  if (age < 0) throw new AppError(422, 'PAST_SALE_IN_FUTURE', 'The date and time of the sale cannot be in the future');
+  if (age > MAX_PAST_DAYS * DAY) throw new AppError(422, 'PAST_SALE_TOO_OLD', 'The sale is more than five years old. Check the year');
+}
+
 async function createSaleWithInventoryPolicy(
   staffId: string,
-  input: CreateSaleInput | CreateOfflineSaleInput,
+  input: CreateSaleInput | CreateOfflineSaleInput | CreatePastSaleInput,
   allowNegativeStock: boolean,
 ): Promise<SaleCreationResult> {
   validateSaleItems(input.items);
 
   const offlineInput = 'clientSaleId' in input ? input : undefined;
+  const past = 'past' in input ? input.past : undefined;
+  if (past) assertPastDate(past.occurredAt);
+  // When the sale happened, if that is not now.
+  const occurredAt = offlineInput?.occurredAt ?? past?.occurredAt;
   const clientSaleId = offlineInput?.clientSaleId;
   if (offlineInput) {
     const existing = await getByClientSaleId(staffId, offlineInput.clientSaleId);
@@ -274,7 +380,7 @@ async function createSaleWithInventoryPolicy(
         left.localeCompare(right),
       );
       const lockedVariants = await lockSaleVariants(transaction, lockOrderedVariantIds);
-      const variants = await getVariantsForSale(transaction, variantIds, Boolean(offlineInput));
+      const variants = await getVariantsForSale(transaction, variantIds, Boolean(occurredAt));
 
       if (variants.length !== variantIds.length) {
         throw new AppError(
@@ -288,11 +394,16 @@ async function createSaleWithInventoryPolicy(
         variants.map((variant) => [variant.id, variant]),
       );
       const stockByVariantId = new Map(lockedVariants.map((variant) => [variant.id, variant.stockQty]));
-      if (!allowNegativeStock) {
+      const problems: PastSalePreview['problems'] = [];
+      if (!allowNegativeStock && past?.reduceStock !== false) {
         for (const item of input.items) {
           const stockQty = stockByVariantId.get(item.variantId);
           const variant = variantById.get(item.variantId);
           if (stockQty !== undefined && stockQty < item.qty) {
+            if (past) {
+              problems.push({ code: 'INSUFFICIENT_STOCK', variantId: item.variantId, message: `${variant ? `${variant.product.name} (${variant.size}, ${variant.color})` : 'This item'}: ${stockQty > 0 ? `only ${stockQty} left in stock.` : 'none left in stock.'}` });
+              continue;
+            }
             throw new AppError(409, 'INSUFFICIENT_STOCK', `Only ${stockQty} units of ${variant?.sku ?? 'this variant'} remain.`);
           }
         }
@@ -306,15 +417,16 @@ async function createSaleWithInventoryPolicy(
       if (input.customerProfileId && !customer) {
         throw new AppError(422, 'POS_CUSTOMER_REQUIRED', 'That customer profile is not complete or active. Select another customer.');
       }
-      if (!offlineInput && !customer && !isPr) {
+      if (!offlineInput && !customer && !isPr && !input.walkIn) {
         throw new AppError(422, 'POS_CUSTOMER_REQUIRED', 'Select or create a customer before completing this sale');
       }
       // A PR giveaway is free, so membership neither discounts nor counts it.
-      const membership = customer && !isPr ? await quoteMembership(transaction, customer.id, offlineInput?.occurredAt ?? new Date()) : null;
+      const membership = customer && !isPr ? await quoteMembership(transaction, customer.id, occurredAt ?? new Date()) : null;
 
       // An offline ticket gets the prices that applied when it was rung up.
-      const sales = await getActiveSales('pos', { at: offlineInput?.occurredAt, client: transaction });
+      const sales = await getActiveSales('pos', { at: occurredAt, client: transaction });
       const discountLines: DiscountLineInput[] = [];
+      const systemPrices = new Map<string, Prisma.Decimal>();
       const saleLines = input.items.map((item) => {
         const variant = variantById.get(item.variantId);
 
@@ -326,8 +438,15 @@ async function createSaleWithInventoryPolicy(
           );
         }
 
-        const { price, originalPrice, sale } = priceVariant(sales, variant);
-        const eligible = variant.product.membershipDiscountEligible;
+        const priced = priceVariant(sales, variant);
+        systemPrices.set(item.variantId, priced.price);
+        const typed = past?.prices.get(item.variantId);
+        // A price typed for a past sale is what the customer paid per unit, so no offer or member discount comes off it again.
+        const charged = typed !== undefined && !priced.price.equals(typed) ? new Prisma.Decimal(typed) : null;
+        const { price, originalPrice, sale } = charged
+          ? { price: charged, originalPrice: variant.price.gt(charged) ? variant.price : null, sale: null }
+          : priced;
+        const eligible = !charged && variant.product.membershipDiscountEligible;
         discountLines.push({ price, qty: item.qty, eligible, originalPrice: sale?.stackWithMembership ? null : originalPrice, alternatives: memberAlternatives(sales, variant) });
 
         return {
@@ -367,7 +486,39 @@ async function createSaleWithInventoryPolicy(
       // Offline sales already happened, so a split that does not add up is
       // corrected and flagged instead of being refused.
       const paymentMethod: PosPaymentMethod = isPr ? 'cash' : input.paymentMethod;
-      const payment = resolvePosPayment(paymentMethod, total, isPr ? undefined : input.split, { lenient: Boolean(offlineInput) });
+      const payment = resolvePosPayment(paymentMethod, total, isPr ? undefined : input.split, { lenient: Boolean(offlineInput) || past?.dryRun === true });
+
+      if (past) {
+        if (saleLines.some((line) => !line.price.equals(systemPrices.get(line.variantId)!)) && !past.dryRun && !past.note) {
+          throw new AppError(422, 'PAST_SALE_NOTE_REQUIRED', 'Add a note saying why the price was different');
+        }
+        const warnings = await pastSaleWarnings(transaction, past, saleLines);
+        if (past.dryRun) {
+          throw new PreviewReady({
+            occurredAt: past.occurredAt,
+            lines: saleLines.map((line) => {
+              const stockQty = stockByVariantId.get(line.variantId) ?? 0;
+              return {
+                variantId: line.variantId, productName: line.productName, sku: line.variantSku, size: line.variantSize, color: line.variantColor, qty: line.qty,
+                systemPrice: systemPrices.get(line.variantId)!.toFixed(2), price: line.price.toFixed(2), stockQty, stockAfter: past.reduceStock ? stockQty - line.qty : stockQty, lineTotal: line.price.mul(line.qty).toFixed(2),
+              };
+            }),
+            subtotal: subtotal.toFixed(2),
+            memberDiscount: merchandiseDiscount.toFixed(2),
+            memberPercent: entitledPercent.toFixed(2),
+            entitledDiscount: entitled.discount.toFixed(2),
+            total: total.toFixed(2),
+            problems,
+            warnings,
+          });
+        }
+        if (problems.length) throw new AppError(409, 'INSUFFICIENT_STOCK', problems.map((problem) => problem.message).join(' '));
+        if (past.expectedTotal !== undefined && !total.equals(past.expectedTotal)) {
+          throw new AppError(409, 'PRICES_CHANGED', `The total is now Rs. ${total.toFixed(2)}. Check it before saving.`);
+        }
+        const unread = warnings.filter((warning) => !past.confirmed.includes(warning.code));
+        if (unread.length) throw new AppError(409, 'PAST_SALE_NEEDS_CONFIRMATION', unread.map((warning) => warning.message).join(' '));
+      }
 
       const tierSnapshot = membership?.tier ? membershipSnapshot(membership.tier) : null;
       const createdSale = await createSaleWithItems(transaction, {
@@ -375,7 +526,9 @@ async function createSaleWithInventoryPolicy(
         ...(customer ? { customerProfileId: customer.id } : {}),
         ...(clientSaleId ? { clientSaleId } : {}),
         cashierName: staff.name,
-        ...(offlineInput ? { occurredAt: offlineInput.occurredAt } : {}),
+        ...(occurredAt ? { occurredAt } : {}),
+        ...(customer || isPr ? {} : { walkInName: input.walkInName ?? null, walkInPhone: walkInPhone(input.walkInPhone, Boolean(offlineInput)) }),
+        ...(past ? { recorded: { at: new Date(), byId: past.recordedBy.id, byName: past.recordedBy.name, note: past.note ?? null, stockReduced: past.reduceStock } } : {}),
         saleNumber,
         paymentMethod,
         cashAmount: payment.cashAmount,
@@ -405,13 +558,13 @@ async function createSaleWithInventoryPolicy(
 
       let needsReview = payment.adjusted;
 
-      for (const item of inventoryItems) {
+      for (const item of past?.reduceStock === false ? [] : inventoryItems) {
         const inventoryResult = await changeInventory({
           transaction,
           variantId: item.variantId,
           changeQty: -item.qty,
           reason: isPr ? 'pr_giveaway' : 'pos_sale',
-          source: 'pos',
+          source: past ? 'admin' : 'pos',
           referenceId: createdSale.id,
           allowNegative: allowNegativeStock,
         });
@@ -465,8 +618,14 @@ async function createSaleWithInventoryPolicy(
         });
       }
 
+      if (past) {
+        logger.info('Past POS sale added by an admin', { saleId: createdSale.id, saleNumber: createdSale.saleNumber, staffId, recordedById: past.recordedBy.id, occurredAt: past.occurredAt.toISOString(), stockReduced: past.reduceStock, confirmed: past.confirmed });
+      }
+
       if (customer && !isPr) {
-        const accrual = await accrueMembership({ transaction, customerProfileId: customer.id, source: MembershipAccrualSource.pos_sale, posSaleId: createdSale.id, netMerchandiseAmount: total, now: offlineInput?.occurredAt ?? new Date() });
+        const accrual = await accrueMembership({ transaction, customerProfileId: customer.id, source: MembershipAccrualSource.pos_sale, posSaleId: createdSale.id, netMerchandiseAmount: total, now: occurredAt ?? new Date() });
+        // A receipt days later would only confuse the customer.
+        if (past) return { sale: { ...createdSale, delivery, needsReview }, replayed: false };
         const email = posReceiptEmail({
           customerName: customer.fullName,
           saleNumber: createdSale.saleNumber,
@@ -534,4 +693,20 @@ export async function createOfflineSale(
     needsReview: result.sale.needsReview,
     replayed: result.replayed,
   };
+}
+
+/** What a past sale would come to and what to check first. Saves nothing. */
+export async function previewPastSale(staffId: string, input: CreatePastSaleInput): Promise<PastSalePreview> {
+  try {
+    await createSaleWithInventoryPolicy(staffId, { ...input, requestId: undefined, past: { ...input.past, dryRun: true } }, false);
+  } catch (error) {
+    if (error instanceof PreviewReady) return error.preview;
+    throw error;
+  }
+  throw new Error('A past sale preview must not save a sale');
+}
+
+export async function createPastSale(staffId: string, input: CreatePastSaleInput) {
+  const result = await createSaleWithInventoryPolicy(staffId, input, false);
+  return serializeSale(result.sale);
 }

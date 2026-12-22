@@ -3,12 +3,12 @@ import { prDeliverySelect } from '../../shared/shipping/pr-delivery.js';
 
 export function getReceiptBySaleIdAndStaffId(
   saleId: string,
-  staffId: string,
+  staffId: string | undefined,
 ) {
   return prisma.posSale.findFirst({
     where: {
       id: saleId,
-      staffId,
+      ...(staffId ? { staffId } : {}),
     },
     select: {
       saleNumber: true,
@@ -27,6 +27,8 @@ export function getReceiptBySaleIdAndStaffId(
       manualDiscountAmount: true,
       prRecipient: true,
       total: true,
+      walkInName: true,
+      walkInPhone: true,
       delivery: { select: prDeliverySelect },
       customerProfile: { select: { fullName: true, normalizedPhone: true } },
       items: {

@@ -576,3 +576,9 @@ One website visit, without personal details. `id` (UUID made by the browser), `s
 
 ### site_visit_events
 What happened in a visit. `visitId`, `type` (`product_view`, `add_to_cart`, `checkout`, `order`), `productId` or `orderId`, `createdAt`. A product counts once per visit and type; an order counts once. Deleted with its visit, product or order. Both tables are emptied by the launch reset.
+
+## Past and unknown-customer sales (`pos_sales`, December 2026)
+
+`walkInName`, `walkInPhone`: noted for a customer without a profile. `customerAddedAt`, `customerAddedByName`: when an admin
+added the customer later. `recordedAt`, `recordedById`, `recordedByName`, `recordedNote`: set when an admin entered the sale
+after it happened (`createdAt` is then the time of the sale). `stockReduced`: false when such a sale left stock unchanged.

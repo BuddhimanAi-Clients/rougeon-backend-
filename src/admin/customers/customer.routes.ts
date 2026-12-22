@@ -6,5 +6,6 @@ import * as controller from './customer.controller.js';
 export const adminCustomerRouter = Router();
 adminCustomerRouter.get('/birthdays', validateRequest({ query: birthdayQuerySchema }), controller.birthdays);
 adminCustomerRouter.get('/', validateRequest({ query: customerDirectoryQuerySchema }), controller.list);
+adminCustomerRouter.post('/', validateRequest({ body: customerProfileInputSchema }), controller.create);
 adminCustomerRouter.get('/:id', validateRequest({ params: customerIdParamsSchema }), controller.getOne);
 adminCustomerRouter.patch('/:id', validateRequest({ params: customerIdParamsSchema, body: customerProfileInputSchema }), controller.correct);

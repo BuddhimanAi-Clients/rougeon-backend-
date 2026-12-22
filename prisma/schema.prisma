@@ -719,6 +719,20 @@ model PosSale {
   cashAmount    Decimal          @default(0) @db.Decimal(12, 2)
   qrAmount      Decimal          @default(0) @db.Decimal(12, 2)
   needsReview   Boolean          @default(false)
+  // A customer who gave no profile: no customerProfileId, and at most a name
+  // or number to recognise them by. An admin can link a profile later.
+  walkInName    String?
+  walkInPhone   String?
+  customerAddedAt     DateTime?
+  customerAddedByName String?
+  // Set when an admin entered the sale after the day it happened. createdAt is
+  // then the time of the sale, and recordedAt when it was typed in.
+  recordedAt     DateTime?
+  recordedById   String?
+  recordedByName String?
+  recordedNote   String? @db.Text
+  // False when the items had already been taken out of the stock count.
+  stockReduced   Boolean @default(true)
   createdAt     DateTime         @default(now())
   staff         User             @relation("StaffSales", fields: [staffId], references: [id], onDelete: Restrict)
   customerProfile CustomerProfile? @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)

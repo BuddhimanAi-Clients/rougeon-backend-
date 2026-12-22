@@ -278,3 +278,16 @@ A `pr` discount takes an optional `delivery` when the receiver is not in the sto
 - The Admin packs it and books Nepal Can Move from the same order pages as a website order (see `admin.md`).
 - Sale detail, the sales list and the receipt return `delivery` (order number, status, tracking number, address).
 - `GET /api/v1/pos/sales/pr-receivers?search=` lists people PR was sent to before, for filling the form in one tap.
+
+## Sales without customer details (December 2026)
+
+- `POST /api/v1/pos/sales` accepts `walkIn: true` for a customer who gives no details, with an optional `walkInName`
+  and `walkInPhone`. Without `walkIn` a sale still needs `customerProfileId`; the two cannot be combined.
+- Offline sales already need no customer; they may carry `walkInName` and `walkInPhone` too.
+- `GET /api/v1/pos` answers `walkInSales: true` when the server supports this; the POS offers it only then.
+- `GET /api/v1/pos/sales?customer=unknown` lists sales without a customer. A cashier sees their own, an admin every cashier's.
+  An admin can also open any sale and receipt by id.
+- `PATCH /api/v1/pos/sales/:id/customer` (**admin only**) adds the customer afterwards: `{ "customerProfileId": "..." }`, or
+  `{ "walkInName": "...", "walkInPhone": "..." }` to only note a name. The amount paid never changes and no discount is
+  given; the total counts towards membership spend in the year of the sale. Once a profile is linked it cannot be
+  replaced (`409 POS_SALE_HAS_CUSTOMER`). PR giveaways are refused (`422 POS_SALE_IS_PR`).

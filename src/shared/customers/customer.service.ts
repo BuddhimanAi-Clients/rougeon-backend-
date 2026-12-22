@@ -14,6 +14,15 @@ export function normalizeNepalPhone(phone: string) {
   return `+977${local}`;
 }
 
+/**
+ * The number of someone without a profile. A sale made offline has already
+ * happened, so there a number that is not a mobile number is kept as typed.
+ */
+export function walkInPhone(phone: string | undefined, lenient = false) {
+  if (!phone) return null;
+  try { return normalizeNepalPhone(phone); } catch (error) { if (lenient) return phone; throw error; }
+}
+
 function resolvedDob(input: CustomerProfileInput) {
   if (input.dobCalendar === 'AD') return { birthDate: parseAdDate(input.dob), preferredCalendar: PreferredCalendar.AD, bsBirthMonth: null, bsBirthDay: null };
   const converted = bsToAd(input.dob);

@@ -8,6 +8,7 @@ import {
   refineSplitPayment,
   saleItemSchema,
   splitPaymentSchema,
+  walkInFields,
 } from '../sales/sales.schemas.js';
 
 export const queuedSaleSchema = z
@@ -19,6 +20,7 @@ export const queuedSaleSchema = z
     split: splitPaymentSchema.optional(),
     // Optional: older tills send offline sales without a customer.
     customerProfileId: z.string().trim().min(1).max(128).optional(),
+    ...walkInFields,
     applyMembershipDiscount: z.boolean().default(true),
     discountWaiverReason: z.string().trim().min(3).max(300).optional(),
   })

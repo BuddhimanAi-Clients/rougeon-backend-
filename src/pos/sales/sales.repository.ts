@@ -50,7 +50,16 @@ const storedSaleSelect = {
   cashAmount: true,
   qrAmount: true,
   needsReview: true,
+  walkInName: true,
+  walkInPhone: true,
+  customerAddedAt: true,
+  customerAddedByName: true,
+  recordedAt: true,
+  recordedByName: true,
+  recordedNote: true,
+  stockReduced: true,
   createdAt: true,
+  customerProfile: { select: { id: true, fullName: true, normalizedPhone: true } },
   delivery: { select: prDeliverySelect },
   items: {
     orderBy: { id: 'asc' as const },
@@ -79,6 +88,9 @@ export type CreateSaleWithItemsInput = {
   clientSaleId?: string;
   cashierName: string;
   occurredAt?: Date;
+  walkInName?: string | null;
+  walkInPhone?: string | null;
+  recorded?: { at: Date; byId: string; byName: string; note: string | null; stockReduced: boolean };
   saleNumber: string;
   paymentMethod: PosPaymentMethod;
   cashAmount: Prisma.Decimal;
@@ -160,6 +172,15 @@ export function createSaleWithItems(
       ...(input.clientSaleId ? { clientSaleId: input.clientSaleId } : {}),
       cashierName: input.cashierName,
       ...(input.occurredAt ? { createdAt: input.occurredAt } : {}),
+      ...(input.walkInName ? { walkInName: input.walkInName } : {}),
+      ...(input.walkInPhone ? { walkInPhone: input.walkInPhone } : {}),
+      ...(input.recorded ? {
+        recordedAt: input.recorded.at,
+        recordedById: input.recorded.byId,
+        recordedByName: input.recorded.byName,
+        recordedNote: input.recorded.note,
+        stockReduced: input.recorded.stockReduced,
+      } : {}),
       saleNumber: input.saleNumber,
       paymentMethod: input.paymentMethod,
       cashAmount: input.cashAmount,
@@ -255,8 +276,12 @@ export function getByClientSaleIdInTransaction(
   });
 }
 
-export function getByStaffId(staffId: string, query: ListSalesQuery) {
-  const where = { staffId };
+/** A sale with no customer profile. A PR giveaway has a receiver instead, so it is not one. */
+export const unknownCustomerWhere = { customerProfileId: null, OR: [{ manualDiscountKind: null }, { manualDiscountKind: 'discount' }] } satisfies Prisma.PosSaleWhereInput;
+
+/** Without a staffId: every cashier's sales, for an admin. */
+export function listSales(staffId: string | undefined, query: ListSalesQuery) {
+  const where: Prisma.PosSaleWhereInput = { ...(staffId ? { staffId } : {}), ...(query.customer === 'unknown' ? unknownCustomerWhere : {}) };
   return prisma.$transaction([
     prisma.posSale.findMany({
       where,
@@ -271,6 +296,11 @@ export function getByStaffId(staffId: string, query: ListSalesQuery) {
         qrAmount: true,
         needsReview: true,
         createdAt: true,
+        cashierName: true,
+        customerProfileId: true,
+        customerProfile: { select: { fullName: true } },
+        walkInName: true,
+        recordedAt: true,
         manualDiscountKind: true,
         prRecipient: true,
         delivery: { select: { status: true } },
@@ -281,9 +311,32 @@ export function getByStaffId(staffId: string, query: ListSalesQuery) {
   ]);
 }
 
-export function getById(id: string, staffId: string) {
+export function getById(id: string, staffId: string | undefined) {
   return prisma.posSale.findFirst({
-    where: { id, staffId },
+    where: { id, ...(staffId ? { staffId } : {}) },
     select: storedSaleSelect,
   });
+}
+
+/** Stock counts typed in after a moment: the count may already leave out what was sold before it. */
+export function getCountsAfter(transaction: Prisma.TransactionClient, variantIds: string[], after: Date) {
+  return transaction.inventoryLog.findMany({
+    where: { variantId: { in: variantIds }, createdAt: { gt: after }, reason: { in: ['adjustment', 'initial_stock'] } },
+    orderBy: { createdAt: 'desc' },
+    distinct: ['variantId'],
+    select: { variantId: true, createdAt: true, reason: true },
+  });
+}
+
+/** Sales of a period that include a variant, to look for the same ticket entered before. */
+export function getSalesWithVariant(transaction: Prisma.TransactionClient, variantId: string, period: { start: Date; end: Date }) {
+  return transaction.posSale.findMany({
+    where: { createdAt: { gte: period.start, lt: period.end }, items: { some: { variantId } }, OR: unknownCustomerWhere.OR },
+    orderBy: { createdAt: 'asc' },
+    select: { id: true, saleNumber: true, createdAt: true, cashierName: true, items: { select: { variantId: true, qty: true } } },
+  });
+}
+
+export function lockSale(transaction: Prisma.TransactionClient, id: string) {
+  return transaction.$queryRaw<{ id: string }[]>(Prisma.sql`SELECT "id" FROM "pos_sales" WHERE "id" = ${id} FOR UPDATE`);
 }

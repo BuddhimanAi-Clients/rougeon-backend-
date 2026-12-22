@@ -18,7 +18,7 @@ export const getReceipt: RequestHandler = async (request, response, next) => {
   try {
     const staffId = getAuthenticatedStaffId(request);
     const { saleId } = validatedParams<ReceiptSaleParams>(request);
-    const receipt = await getReceiptForStaff(saleId, staffId);
+    const receipt = await getReceiptForStaff(saleId, request.auth?.user.role === 'admin' ? undefined : staffId);
 
     response.status(200).json({ data: receipt });
   } catch (error) {

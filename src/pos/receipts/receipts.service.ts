@@ -5,7 +5,8 @@ import { getReceiptBySaleIdAndStaffId } from './receipts.repository.js';
 
 export async function getReceiptForStaff(
   saleId: string,
-  staffId: string,
+  /** Undefined for an admin, who may open any sale. */
+  staffId: string | undefined,
 ) {
   const receipt = await getReceiptBySaleIdAndStaffId(saleId, staffId);
 
@@ -55,7 +56,9 @@ export async function getReceiptForStaff(
     qrAmount: receipt.qrAmount.toFixed(2),
     customer: receipt.customerProfile
       ? { name: receipt.customerProfile.fullName, phone: receipt.customerProfile.normalizedPhone }
-      : null,
+      : receipt.walkInName
+        ? { name: receipt.walkInName, phone: receipt.walkInPhone }
+        : null,
     // A PR giveaway sent by courier: printed as the slip to pack by.
     delivery: serializePrDelivery(receipt.delivery),
     storeInfo: {
