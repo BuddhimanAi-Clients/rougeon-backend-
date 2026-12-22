@@ -17,9 +17,20 @@ export const queuedSaleSchema = z
     items: z.array(saleItemSchema).min(1).max(MAX_POS_SALE_ITEMS),
     paymentMethod: posPaymentMethodSchema,
     split: splitPaymentSchema.optional(),
+    // Optional: older tills send offline sales without a customer.
+    customerProfileId: z.string().trim().min(1).max(128).optional(),
+    applyMembershipDiscount: z.boolean().default(true),
+    discountWaiverReason: z.string().trim().min(3).max(300).optional(),
   })
   .superRefine((value, context) => {
     refineSplitPayment(value, context);
+    if (!value.applyMembershipDiscount && !value.discountWaiverReason) {
+      context.addIssue({
+        code: 'custom',
+        path: ['discountWaiverReason'],
+        message: 'A reason is required when the membership discount is not applied',
+      });
+    }
     const variantIds = new Set<string>();
     for (const [index, item] of value.items.entries()) {
       if (variantIds.has(item.variantId)) {

@@ -13,6 +13,7 @@ import {
   getByClientSaleId,
   getByClientSaleIdInTransaction,
   getById,
+  getBySaleNumberInTransaction,
   getByStaffId,
   getStaffForSale,
   getVariantsForSale,
@@ -43,6 +44,8 @@ export type CreateSaleInput = {
   applyMembershipDiscount?: boolean;
   discountWaiverReason?: string | undefined;
   expectedSubtotal?: string | undefined;
+  /** The same id is the same attempt: it returns the sale already recorded. */
+  requestId?: string | undefined;
   manualDiscount?: ManualDiscountInput | undefined;
 };
 
@@ -124,8 +127,9 @@ function validateSaleItems(items: CreateSaleInput['items']): void {
   }
 }
 
-function generateSaleNumber(): string {
-  return `SALE-${randomUUID().toUpperCase()}`;
+/** The number is unique, so building it from the request id makes a resent request recognisable. */
+function generateSaleNumber(requestId: string = randomUUID()): string {
+  return `SALE-${requestId.toUpperCase()}`;
 }
 
 function primaryProductImage(images: Prisma.JsonValue) {
@@ -189,6 +193,8 @@ export async function listSalesForStaff(
       ...sale,
       subtotal: sale.subtotal.toFixed(2),
       total: sale.total.toFixed(2),
+      cashAmount: sale.cashAmount.toFixed(2),
+      qrAmount: sale.qrAmount.toFixed(2),
     })),
     total,
     query,
@@ -222,7 +228,8 @@ async function createSaleWithInventoryPolicy(
     }
   }
 
-  const saleNumber = generateSaleNumber();
+  const requestId = offlineInput ? undefined : input.requestId;
+  const saleNumber = generateSaleNumber(requestId);
   // Asked before the transaction, so a slow courier never holds the stock lock.
   const prDelivery = !offlineInput && input.manualDiscount?.kind === 'pr' && input.manualDiscount.delivery
     ? await resolvePrDelivery(input.manualDiscount.delivery)
@@ -245,6 +252,12 @@ async function createSaleWithInventoryPolicy(
           assertIdempotentReplayMatches(existing, offlineInput);
           return { sale: existing, replayed: true };
         }
+      }
+      if (requestId) {
+        // The lock makes a copy that arrives meanwhile wait, so it never sees the first one's stock as missing.
+        await lockOfflineSaleKey(transaction, staffId, requestId);
+        const existing = await getBySaleNumberInTransaction(transaction, staffId, saleNumber);
+        if (existing) return { sale: existing, replayed: true };
       }
 
       const staff = await getStaffForSale(transaction, staffId);

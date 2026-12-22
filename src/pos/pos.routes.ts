@@ -16,6 +16,8 @@ posRouter.get('/', (_request, response) => {
   response.status(200).json({
     area: 'pos',
     status: 'available',
+    // The till attaches a customer to an offline sale only when the server will keep it.
+    offlineCustomers: true,
   });
 });
 

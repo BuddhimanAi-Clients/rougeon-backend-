@@ -47,6 +47,16 @@ describe('POS request schemas', () => {
     assert.deepEqual(listSalesQuerySchema.parse({}), { page: 1, limit: 20 });
   });
 
+  test('offline sync keeps the customer and needs a reason to withhold their discount', () => {
+    const queued = { ...validQueuedSale, customerProfileId: 'customer-1' };
+    const parsed = syncSalesBodySchema.parse({ sales: [queued, { ...validQueuedSale, clientSaleId: '10000000-0000-4000-8000-000000000002' }] });
+    assert.equal(parsed.sales[0]?.customerProfileId, 'customer-1');
+    assert.equal(parsed.sales[1]?.customerProfileId, undefined);
+    assert.equal(parsed.sales[1]?.applyMembershipDiscount, true);
+    assert.equal(syncSalesBodySchema.safeParse({ sales: [{ ...queued, applyMembershipDiscount: false }] }).success, false);
+    assert.equal(syncSalesBodySchema.safeParse({ sales: [{ ...queued, applyMembershipDiscount: false, discountWaiverReason: 'Asked for none' }] }).success, true);
+  });
+
   test('offline sync requires stable identity and occurrence time', () => {
     assert.equal(
       syncSalesBodySchema.safeParse({ sales: [validQueuedSale] }).success,

@@ -212,6 +212,17 @@ export function markSaleNeedsReview(
   });
 }
 
+export function getBySaleNumberInTransaction(
+  transaction: Prisma.TransactionClient,
+  staffId: string,
+  saleNumber: string,
+) {
+  return transaction.posSale.findFirst({
+    where: { staffId, saleNumber },
+    select: storedSaleSelect,
+  });
+}
+
 export function getByClientSaleId(staffId: string, clientSaleId: string) {
   return prisma.posSale.findUnique({
     where: { staffId_clientSaleId: { staffId, clientSaleId } },
@@ -256,6 +267,8 @@ export function getByStaffId(staffId: string, query: ListSalesQuery) {
         subtotal: true,
         total: true,
         paymentMethod: true,
+        cashAmount: true,
+        qrAmount: true,
         needsReview: true,
         createdAt: true,
         manualDiscountKind: true,

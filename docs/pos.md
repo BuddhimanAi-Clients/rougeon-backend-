@@ -82,6 +82,12 @@ item-level conflict. Offline prices are never accepted from the client; synchron
 current database price as the approved small-business policy. Negative stock is allowed for an
 offline sale and persists `needsReview: true` for Admin reporting.
 
+A queued sale may also carry `customerProfileId`, `applyMembershipDiscount` and `discountWaiverReason`, with
+the same meaning as on a live sale: the member gets the tier discount they had at `occurredAt`, and the sale
+counts towards their yearly spend. A customer registered offline is created first with
+`POST /api/v1/pos/customers`. `GET /api/v1/pos` answers `offlineCustomers: true` when the server supports this;
+the POS sells offline without a customer until it does. Manual discounts and PR giveaways stay online only.
+
 ### Receipts
 ```
 GET /api/v1/pos/receipts/:saleId      fetch receipt data for a completed sale (print or digital)
@@ -209,6 +215,8 @@ currently active under Admin > Payment QR (the same one Website checkout uses). 
 - The POS reads the catalogue with `GET /api/v1/products?channel=pos`, which leaves out website-only sales.
 - `POST /api/v1/pos/sales` accepts `expectedSubtotal`, the subtotal on the cashier's screen. If a sale started
   or ended in between, the server answers `409 PRICES_CHANGED` and records nothing; the POS then refreshes the ticket.
+- `POST /api/v1/pos/sales` accepts `requestId`, a UUID per attempt. Browsers resend a request by themselves when a
+  connection drops; the same `requestId` returns the sale already recorded instead of charging and reducing stock twice.
 - Offline sales are priced with the sales that were live at `occurredAt`, not at sync time.
 - On a sale that does not combine with membership, a member pays the sale price or their tier price,
   whichever is lower. `discountAmount` holds only what the tier takes off beyond the sale price.

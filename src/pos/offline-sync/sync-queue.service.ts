@@ -42,6 +42,9 @@ export async function syncQueuedSales(
         items: queuedSale.items,
         paymentMethod: queuedSale.paymentMethod,
         ...(queuedSale.split ? { split: queuedSale.split } : {}),
+        ...(queuedSale.customerProfileId ? { customerProfileId: queuedSale.customerProfileId } : {}),
+        applyMembershipDiscount: queuedSale.applyMembershipDiscount,
+        discountWaiverReason: queuedSale.discountWaiverReason,
       });
       results.push({
         index,

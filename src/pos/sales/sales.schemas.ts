@@ -88,6 +88,9 @@ export const createSaleBodySchema = z
     // The subtotal on the cashier's screen, so a sale that starts or ends
     // mid-ticket never changes the amount after the customer has paid.
     expectedSubtotal: splitAmountSchema.optional(),
+    // One id per attempt. A browser may resend a request by itself when the
+    // connection drops; the same id returns the first sale instead of a second one.
+    requestId: z.uuid().optional(),
     // A cashier may withhold a membership discount the customer qualifies for.
     // The server decides whether there was a discount to withhold and records
     // who did it and why; it can never be used to grant a discount.

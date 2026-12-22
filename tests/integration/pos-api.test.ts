@@ -9,6 +9,7 @@ import {
 } from '@prisma/client';
 import { app } from '../../src/app.js';
 import { prisma } from '../../src/configs/database.config.js';
+import { quoteMembership } from '../../src/shared/membership/membership.service.js';
 
 let server: Server;
 let baseUrl: string;
@@ -62,6 +63,9 @@ async function truncateTestData() {
       "sessions", "accounts", "verifications", "users"
     RESTART IDENTITY CASCADE
   `);
+  // Tiers are seeded by a migration, so only this file's own one goes.
+  await prisma.membershipTierVersion.deleteMany({ where: { name: 'Offline Gold' } });
+  await prisma.membershipTier.deleteMany({ where: { name: 'Offline Gold' } });
 }
 
 before(async () => {
@@ -334,6 +338,51 @@ test('complete POS API contract', async (context) => {
     assert.equal(offline.status, 200);
     assert.equal(offline.body.data.results[0].status, 'synced');
     assert.equal((await prisma.productVariant.findUniqueOrThrow({ where: { id: variantId } })).stockQty, 1);
+  });
+
+  await context.test('a live sale sent several times with one requestId is recorded once', async () => {
+    const member = await prisma.customerProfile.create({ data: { fullName: 'Resent Member', normalizedPhone: '+9779800000078', normalizedEmail: 'resent-member@example.com', birthDate: new Date('2000-01-01'), preferredCalendar: 'AD' } });
+    // Only one left: a copy must not be refused for the stock the first one took.
+    await prisma.productVariant.update({ where: { id: activeVariant.id }, data: { stockQty: 1 } });
+    const body = { requestId: '50000000-0000-4000-8000-000000000001', customerProfileId: member.id, items: [{ variantId: activeVariant.id, qty: 1 }], paymentMethod: 'cash' };
+    const answers = await Promise.all([1, 2, 3, 4].map(() => api('/api/v1/pos/sales', { method: 'POST', cookie: cashier.cookie, body })));
+    assert.deepEqual(answers.map((answer) => answer.status), [201, 201, 201, 201]);
+    assert.equal(new Set(answers.map((answer) => answer.body.data.id)).size, 1);
+    assert.equal(await prisma.posSale.count({ where: { customerProfileId: member.id } }), 1);
+    assert.equal((await prisma.productVariant.findUniqueOrThrow({ where: { id: activeVariant.id } })).stockQty, 0);
+  });
+
+  await context.test('an offline sale keeps its customer, their discount and their spend', async () => {
+    const area = await api('/api/v1/pos', { cookie: cashier.cookie });
+    assert.equal(area.body.offlineCustomers, true);
+    const terms = { name: 'Offline Gold', threshold: '1.00', discountPercent: '10.00', benefits: 'x', birthdayGiftDescription: 'x', rank: 9_001 };
+    const tier = await prisma.membershipTier.create({ data: { ...terms, isActive: false, versions: { create: { ...terms, version: 1, isActive: true } } }, include: { versions: true } });
+    const member = await prisma.customerProfile.create({ data: { fullName: 'Offline Member', normalizedPhone: '+9779800000077', normalizedEmail: 'offline-member@example.com', birthDate: new Date('2000-01-01'), preferredCalendar: 'AD' } });
+    const { year } = await prisma.$transaction((transaction) => quoteMembership(transaction, member.id));
+    await prisma.customerMembershipYear.update({ where: { customerProfileId_year: { customerProfileId: member.id, year } }, data: { activeTierId: tier.id, activeTierVersionId: tier.versions[0]!.id } });
+    await prisma.productVariant.update({ where: { id: activeVariant.id }, data: { stockQty: 10 } });
+
+    const occurredAt = new Date().toISOString();
+    const sale = (suffix: string, extra: object) => ({ clientSaleId: `40000000-0000-4000-8000-00000000000${suffix}`, occurredAt, items: [{ variantId: activeVariant.id, qty: 1 }], paymentMethod: 'cash', ...extra });
+    const synced = await api('/api/v1/pos/sync', { method: 'POST', cookie: cashier.cookie, body: { sales: [
+      sale('1', { customerProfileId: member.id }),
+      sale('2', { customerProfileId: member.id, applyMembershipDiscount: false, discountWaiverReason: 'Customer declined' }),
+      sale('3', { customerProfileId: 'missing-customer' }),
+      sale('4', {}),
+    ] } });
+    assert.equal(synced.status, 200);
+    const [withDiscount, waived, unknownCustomer, walkIn] = synced.body.data.results;
+    assert.equal(withDiscount.sale.merchandiseDiscount, '12.50');
+    assert.equal(withDiscount.sale.total, '112.50');
+    assert.equal(waived.sale.total, '125.00');
+    assert.equal(waived.sale.membershipDiscountWaived, true);
+    assert.equal(unknownCustomer.status, 'failed');
+    assert.equal(unknownCustomer.error.code, 'POS_CUSTOMER_REQUIRED');
+    assert.equal(walkIn.status, 'synced');
+    const saved = await prisma.posSale.findUniqueOrThrow({ where: { id: withDiscount.sale.id } });
+    assert.equal(saved.customerProfileId, member.id);
+    const spend = await prisma.customerMembershipYear.findUniqueOrThrow({ where: { customerProfileId_year: { customerProfileId: member.id, year } } });
+    assert.equal(spend.eligibleNetSpend.toFixed(2), '237.50');
   });
 
   await context.test('offline sync is idempotent and persists review state', async () => {
