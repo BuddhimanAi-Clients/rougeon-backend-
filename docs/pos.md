@@ -213,6 +213,7 @@ currently active under Admin > Payment QR (the same one Website checkout uses). 
 ### Sales and offers at the counter
 
 - The POS reads the catalogue with `GET /api/v1/products?channel=pos`, which leaves out website-only sales.
+- In an offer with a different discount per product, `sale.percent` on each product is its own discount, the same as on the website.
 - `POST /api/v1/pos/sales` accepts `expectedSubtotal`, the subtotal on the cashier's screen. If a sale started
   or ended in between, the server answers `409 PRICES_CHANGED` and records nothing; the POS then refreshes the ticket.
 - `POST /api/v1/pos/sales` accepts `requestId`, a UUID per attempt. Browsers resend a request by themselves when a

@@ -385,7 +385,9 @@ DELETE /api/v1/admin/sale-campaigns/:id
 Body: `name`, `headline` (or null), `percent` (1-90), `scope` (`all`, `categories`, `products`),
 `productIds`, `categoryIds`, `startsAt`, `endsAt` (or null), `theme`, `showCountdown`, `appliesInStore`,
 `stackWithMembership`. With scope `products`, `productIds` are the products on sale; with the other scopes
-they are the products left out. Orders and receipts keep their own copy of the price and sale name, so
+they are the products left out. For an "up to 70%" offer send scope `products` with `productPercents`
+(`[{ productId, percent }]`, exactly one per chosen product); `percent` is then the limit no product may
+pass. Leave `productPercents` out or empty to give every product `percent`. Orders and receipts keep their own copy of the price and sale name, so
 changing or deleting a campaign never changes past sales.
 
 ### Courier booking (Nepal Can Move)

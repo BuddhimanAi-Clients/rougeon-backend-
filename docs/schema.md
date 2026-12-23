@@ -282,7 +282,7 @@ by themselves when a sale ends or is paused.
 | id | PK | |
 | name | string | shown to customers |
 | headline | string, nullable | short message on the website banner |
-| percent | integer | 1 to 90 |
+| percent | integer | 1 to 90; the limit when the products have their own percentages |
 | scope | `SaleScope` | what is on sale |
 | startsAt | datetime | |
 | endsAt | datetime, nullable | null = until ended by an admin |
@@ -293,6 +293,7 @@ by themselves when a sale ends or is paused.
 | theme | `SaleTheme` | |
 | categories | many-to-many | for scope `categories`; subcategories are included |
 | products | many-to-many | scope `products`: the products on sale; other scopes: the products left out |
+| productPercents | `sale_campaign_percents` | scope `products` only: one row per product (`campaignId`, `productId`, `percent`) when discounts differ; empty = all get `percent` |
 | createdAt, updatedAt | datetime | |
 
 Rules: sale prices are whole rupees, rounded down; when several sales cover a product the biggest

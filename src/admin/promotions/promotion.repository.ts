@@ -4,6 +4,7 @@ import { prisma } from '../../configs/database.config.js';
 const campaignInclude = {
   products: { select: { id: true, name: true, images: true }, orderBy: { name: 'asc' as const } },
   categories: { select: { id: true, name: true }, orderBy: { name: 'asc' as const } },
+  productPercents: { select: { productId: true, percent: true }, orderBy: { productId: 'asc' as const } },
 } satisfies Prisma.SaleCampaignInclude;
 
 export function listCampaigns() {

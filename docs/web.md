@@ -115,7 +115,9 @@ Sales:
 - `onSale=true` lists only products on sale. Price filters and sorting use the sale price.
 - `channel=pos` gives in-store prices, without website-only sales; the default is `web`.
 - `GET /api/v1/sales/current` lists the live sales, widest first, for the bar, banner and countdown:
-  `id`, `name`, `headline`, `percent`, `scope`, `coversEverything`, `startsAt`, `endsAt`, `showCountdown`, `theme`.
+  `id`, `name`, `headline`, `percent`, `isUpTo`, `scope`, `coversEverything`, `startsAt`, `endsAt`, `showCountdown`, `theme`.
+  `isUpTo` is true when products in the sale have different discounts; `percent` is then the biggest one on a
+  visible product. The `sale.percent` on a product is always that product's own discount.
 
 The homepage reuses the Product endpoint, for example:
 

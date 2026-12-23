@@ -133,6 +133,56 @@ test('filters and sorting use the sale price', async () => {
   assert.deepEqual(await prices(), { hoodie: '3999.00', pant: '4500.00' });
 });
 
+test('one offer can give each product its own discount, the same on the website and at the till', async () => {
+  const varied = {
+    name: 'End of Year', scope: 'products', percent: 70, productIds: [shop.hoodie, shop.pant],
+    productPercents: [{ productId: shop.hoodie, percent: 10 }, { productId: shop.pant, percent: 60 }],
+  };
+  const post = (fields: Record<string, unknown>) => api('/admin/sale-campaigns', { method: 'POST', cookie: adminCookie, body: campaign({ ...varied, ...fields }) });
+  assert.equal((await post({ percent: 50 })).status, 400);
+  assert.equal((await post({ productPercents: varied.productPercents.slice(1) })).status, 400);
+  assert.equal((await post({ productPercents: [varied.productPercents[0], varied.productPercents[0]] })).status, 400);
+  assert.equal((await post({ scope: 'all' })).status, 400);
+
+  const offer = await createCampaign(varied);
+  assert.equal(offer.productPercents.length, 2);
+  const expected = { hoodie: '4499.00', pant: '1800.00' };
+  assert.deepEqual(await prices(), expected);
+  assert.deepEqual(await prices('&channel=pos'), expected);
+  assert.deepEqual(await prices('&onSale=true'), expected);
+  assert.deepEqual(await prices('&maxPrice=2000'), { pant: '1800.00' });
+  assert.deepEqual(Object.keys(await prices('&sort=price_asc')), ['pant', 'hoodie']);
+  assert.equal((await api('/products/hoodie')).body.data.sale.percent, 10);
+  // One banner, promising the biggest discount there really is and not the limit.
+  const banner = async () => (await api('/sales/current')).body.data.map((sale: any) => [sale.name, sale.percent, sale.isUpTo]);
+  assert.deepEqual(await banner(), [['End of Year', 60, true]]);
+
+  const cart = await api('/cart/items', { method: 'POST', body: { variantId: shop.hoodieVariant, qty: 1 } });
+  assert.equal(cart.body.data.subtotal, '4499.00');
+  const guest = { name: 'Buyer', email: 'buyer2@example.com', phone: '9800000002', fullAddress: 'Boudha, Kathmandu', city: 'Kathmandu' };
+  const placed = await api('/checkout', { method: 'POST', cookie: cart.cookie!, body: { guest, paymentMethod: 'qr', expectedSubtotal: '4499.00' } });
+  assert.equal(placed.status, 201, JSON.stringify(placed.body));
+  const buyer = await prisma.customerProfile.create({ data: { fullName: 'Till Buyer', normalizedPhone: '9800000010', normalizedEmail: 'till@example.com', birthDate: new Date('2000-01-01'), preferredCalendar: 'AD' } });
+  const sold = await createSale(staffId, { items: [{ variantId: shop.hoodieVariant, qty: 1 }, { variantId: shop.pantVariant, qty: 1 }], paymentMethod: 'cash', customerProfileId: buyer.id, expectedSubtotal: '6299.00' });
+  assert.equal(sold.total, '6299.00');
+
+  // A hidden product does not count towards the promise.
+  await prisma.product.update({ where: { id: shop.pant }, data: { status: ProductStatus.archived } });
+  assert.deepEqual(await banner(), [['End of Year', 10, false]]);
+  await prisma.product.update({ where: { id: shop.pant }, data: { status: ProductStatus.active } });
+
+  // Another offer with a bigger discount still wins, per product.
+  const everything = await createCampaign({ percent: 30 });
+  assert.deepEqual(await prices(), { hoodie: '3499.00', pant: '1800.00' });
+  await prisma.saleCampaign.delete({ where: { id: everything.id } });
+
+  // Going back to one discount for all clears the separate ones.
+  const { name, scope, productIds } = varied;
+  const edited = await api(`/admin/sale-campaigns/${offer.id}`, { method: 'PATCH', cookie: adminCookie, body: campaign({ name, scope, productIds, percent: 20 }) });
+  assert.deepEqual(edited.body.data.productPercents, []);
+  assert.deepEqual(await prices(), { hoodie: '3999.00', pant: '3600.00' });
+});
+
 test('a website-only sale does not reach the POS', async () => {
   await createCampaign({ appliesInStore: false });
   assert.equal((await prices()).hoodie, '3999.00');

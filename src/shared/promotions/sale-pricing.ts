@@ -2,7 +2,11 @@ import { Prisma, SaleScope, type SaleTheme } from '@prisma/client';
 
 export type SaleChannel = 'web' | 'pos';
 
-/** A campaign that is live right now, with its product rules resolved. */
+/**
+ * A discount that is live right now, with its product rules resolved. An offer
+ * with a different percentage per product becomes one of these per percentage,
+ * all with the same id and name.
+ */
 export type ActiveSale = {
   id: string;
   name: string;

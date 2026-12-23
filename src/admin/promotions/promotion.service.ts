@@ -30,7 +30,7 @@ async function requireCampaign(id: string) {
 }
 
 async function campaignFields(input: PromotionBody) {
-  const { productIds, categoryIds, ...fields } = input;
+  const { productIds, categoryIds, productPercents, ...fields } = input;
   // Categories only mean something for a category sale.
   const categories = input.scope === 'categories' ? categoryIds : [];
   const [productCount, categoryCount] = await Promise.all([
@@ -39,7 +39,7 @@ async function campaignFields(input: PromotionBody) {
   ]);
   if (productCount !== productIds.length) throw new AppError(422, 'PRODUCT_NOT_FOUND', 'One of the chosen products no longer exists');
   if (categoryCount !== categories.length) throw new AppError(422, 'CATEGORY_NOT_FOUND', 'One of the chosen categories no longer exists');
-  return { fields, products: productIds.map((id) => ({ id })), categories: categories.map((id) => ({ id })) };
+  return { fields, products: productIds.map((id) => ({ id })), categories: categories.map((id) => ({ id })), percents: productPercents };
 }
 
 export async function list() {
@@ -47,14 +47,24 @@ export async function list() {
 }
 
 export async function create(input: PromotionBody) {
-  const { fields, products, categories } = await campaignFields(input);
-  return campaignResponse(await promotionRepository.createCampaign({ ...fields, products: { connect: products }, categories: { connect: categories } }));
+  const { fields, products, categories, percents } = await campaignFields(input);
+  return campaignResponse(await promotionRepository.createCampaign({
+    ...fields,
+    products: { connect: products },
+    categories: { connect: categories },
+    productPercents: { createMany: { data: percents } },
+  }));
 }
 
 export async function update(id: string, input: PromotionBody) {
   await requireCampaign(id);
-  const { fields, products, categories } = await campaignFields(input);
-  return campaignResponse(await promotionRepository.updateCampaign(id, { ...fields, products: { set: products }, categories: { set: categories } }));
+  const { fields, products, categories, percents } = await campaignFields(input);
+  return campaignResponse(await promotionRepository.updateCampaign(id, {
+    ...fields,
+    products: { set: products },
+    categories: { set: categories },
+    productPercents: { deleteMany: {}, createMany: { data: percents } },
+  }));
 }
 
 export async function setPaused(id: string, isPaused: boolean) {

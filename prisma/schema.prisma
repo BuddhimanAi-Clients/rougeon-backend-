@@ -342,6 +342,7 @@ model Product {
   variants    ProductVariant[]
   media       ProductImage[]
   saleCampaigns SaleCampaign[]
+  salePercents  SaleCampaignPercent[]
   visitEvents SiteVisitEvent[]
 
   @@index([categoryId])
@@ -393,6 +394,8 @@ model SaleCampaign {
   name                String
   // Short line under the name on the website banner.
   headline            String?
+  // The discount of every product, or the most any product may get when
+  // productPercents is filled in.
   percent             Int
   scope               SaleScope
   startsAt            DateTime
@@ -411,9 +414,24 @@ model SaleCampaign {
   categories          Category[]
   // Scope "products": the products on sale. Any other scope: products left out.
   products            Product[]
+  // Scope "products" only: a discount of its own for each product ("up to 70%").
+  // Empty when every product gets the same percent.
+  productPercents     SaleCampaignPercent[]
 
   @@index([startsAt, endsAt])
   @@map("sale_campaigns")
+}
+
+model SaleCampaignPercent {
+  campaignId String
+  productId  String
+  percent    Int
+  campaign   SaleCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  product    Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, productId])
+  @@index([productId])
+  @@map("sale_campaign_percents")
 }
 
 model ProductVariant {

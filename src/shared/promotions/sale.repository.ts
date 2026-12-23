@@ -15,6 +15,7 @@ export function findLiveCampaigns(client: DatabaseClient, channel: SaleChannel, 
     include: {
       products: { select: { id: true } },
       categories: { select: { id: true } },
+      productPercents: { select: { productId: true, percent: true, product: { select: { status: true } } } },
     },
     orderBy: [{ percent: 'desc' }, { startsAt: 'desc' }, { id: 'asc' }],
   });
