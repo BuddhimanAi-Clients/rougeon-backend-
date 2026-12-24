@@ -1,0 +1,226 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import type { Server } from 'node:http';
+import { after, before, beforeEach, mock, test } from 'node:test';
+import { ProductStatus, SaleScope, UserRole } from '@prisma/client';
+import { app } from '../../src/app.js';
+import { prisma } from '../../src/configs/database.config.js';
+import { localDateParts } from '../../src/shared/calendar/calendar.service.js';
+
+const realFetch = globalThis.fetch;
+let server: Server;
+let baseUrl: string;
+let adminCookie: string;
+let cashierCookie: string;
+let adminId: string;
+let productId: string;
+let tee: string;
+let hoodie: string;
+let bookings: Array<Record<string, unknown>> = [];
+let courierDown = false;
+
+async function api(path: string, options: { method?: string; body?: unknown; cookie?: string | null } = {}) {
+  const cookie = options.cookie === undefined ? adminCookie : options.cookie;
+  const response = await realFetch(`${baseUrl}/api/v1${path}`, {
+    method: options.method ?? 'GET',
+    headers: { Origin: 'http://localhost:5173', ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+    ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : undefined, cookie: response.headers.get('set-cookie')?.split(';', 1)[0] };
+}
+
+async function signUp(email: string, role: UserRole) {
+  const credentials = { email, password: 'StrongPassword123!' };
+  const signup = await api('/auth/sign-up/email', { method: 'POST', body: { name: email.split('@')[0], ...credentials }, cookie: null });
+  await prisma.user.update({ where: { id: signup.body.user.id }, data: { role, emailVerified: true } });
+  return { id: signup.body.user.id as string, cookie: (await api('/auth/sign-in/email', { method: 'POST', body: credentials, cookie: null })).cookie! };
+}
+
+async function truncate() {
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE "email_outbox", "sale_campaigns", "payments", "order_items", "orders", "pos_sales", "inventory_logs", "payment_qr_configurations", "product_variants", "products", "categories", "customer_profiles", "sessions", "accounts", "verifications", "users" RESTART IDENTITY CASCADE');
+}
+
+const stock = async (id: string) => (await prisma.productVariant.findUniqueOrThrow({ where: { id } })).stockQty;
+const preview = (body: Record<string, unknown> = {}) => api('/admin/orders/preview', { method: 'POST', body: { items: [{ variantId: tee, qty: 2 }], paymentMethod: 'cod', branch: 'ITAHARI', ...body } });
+const form = (extra: Record<string, unknown> = {}) => ({
+  requestId: randomUUID(), source: 'instagram', sourceHandle: '@ram.styles', items: [{ variantId: tee, qty: 2 }],
+  customer: { name: 'Ram Thapa', phone: '98 1234 5678', address: 'Main Road, Itahari-3' }, branch: 'ITAHARI', paymentMethod: 'cod', paymentReceived: true, ...extra,
+});
+async function create(extra: Record<string, unknown> = {}) {
+  const body = form(extra);
+  const quoted = await preview({ items: body.items, paymentMethod: body.paymentMethod });
+  return api('/admin/orders', { method: 'POST', body: { expectedTotal: quoted.body.data?.delivery.total ?? '1', ...body } });
+}
+
+before(async () => {
+  mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.host !== 'ncm.test') return realFetch(input, init);
+    if (courierDown) return new Response('down', { status: 503 });
+    bookings.push(JSON.parse(String(init?.body)));
+    return Response.json({ orderid: 7000 + bookings.length });
+  });
+  await truncate();
+  await new Promise<void>((resolve) => { server = app.listen(0, '127.0.0.1', () => { resolve(); }); });
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Test server has no TCP address');
+  baseUrl = `http://127.0.0.1:${address.port}`;
+  ({ id: adminId, cookie: adminCookie } = await signUp('owner@example.com', UserRole.admin));
+  cashierCookie = (await signUp('till@example.com', UserRole.cashier)).cookie;
+  const category = await prisma.category.create({ data: { name: 'Tops', slug: 'tops' } });
+  const product = await prisma.product.create({
+    data: { categoryId: category.id, name: 'Logo Tee', slug: 'logo-tee', description: 'Tee', images: [], status: ProductStatus.active,
+      variants: { create: [{ sku: 'TEE-M', size: 'M', color: 'Black', price: '2000.00', stockQty: 20 }, { sku: 'HOOD-M', size: 'M', color: 'Grey', price: '5000.00', stockQty: 1 }] } },
+    include: { variants: true },
+  });
+  productId = product.id;
+  tee = product.variants.find((variant) => variant.sku === 'TEE-M')!.id;
+  hoodie = product.variants.find((variant) => variant.sku === 'HOOD-M')!.id;
+  await prisma.paymentQrConfiguration.create({
+    data: { objectKey: 'qr/test.png', publicUrl: 'https://cdn.example.com/qr.png', detectedMimeType: 'image/png', byteSize: 10, providerName: 'Test Bank', accountName: 'ROGUEON', accountIdentifier: '123', instructions: 'Pay the exact amount.', isActive: true, activatedAt: new Date(), codMerchandiseAdvancePercent: 10, uploadedById: adminId },
+  });
+});
+
+beforeEach(async () => {
+  bookings = [];
+  courierDown = false;
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE "email_outbox", "sale_campaigns", "orders", "inventory_logs" CASCADE');
+  await prisma.product.update({ where: { id: productId }, data: { status: ProductStatus.active } });
+  await prisma.productVariant.update({ where: { id: tee }, data: { stockQty: 20 } });
+  await prisma.productVariant.update({ where: { id: hoodie }, data: { stockQty: 1 } });
+});
+
+after(async () => {
+  await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
+  mock.restoreAll();
+  await truncate();
+  await prisma.$disconnect();
+});
+
+test('the preview shows the website price, the delivery fee and the advance, and saves nothing', async () => {
+  const cod = (await preview()).body.data;
+  const fee = Number(cod.delivery.fee);
+  assert.ok(fee > 0);
+  assert.equal(cod.subtotal, '4000.00');
+  assert.equal(Number(cod.delivery.total), 4000 + fee);
+  assert.equal(Number(cod.delivery.payNow), fee + 400, 'delivery plus 10% of the goods, like the website');
+  assert.equal(cod.delivery.payCourier, '3600.00');
+  const full = (await preview({ paymentMethod: 'qr' })).body.data;
+  assert.equal(Number(full.delivery.payNow), 4000 + fee);
+  assert.equal(full.delivery.payCourier, '0.00');
+  assert.equal((await preview({ branch: undefined })).body.data.delivery, null);
+  assert.match((await preview({ items: [{ variantId: hoodie, qty: 2 }] })).body.data.problems[0].message, /only 1 in stock/);
+  assert.equal(await prisma.order.count(), 0);
+  assert.equal(await stock(tee), 20);
+});
+
+test('website checkout and a social order ask for the same amounts', async () => {
+  const cart = await api('/cart/items', { method: 'POST', cookie: null, body: { variantId: tee, qty: 2 } });
+  assert.ok(cart.status < 300, JSON.stringify(cart.body));
+  const web = await api('/checkout', { method: 'POST', cookie: cart.cookie!, body: { guest: { name: 'Ram', phone: '9812345678', fullAddress: 'Main Road', city: 'Itahari', ncmBranch: 'ITAHARI' }, paymentMethod: 'cod' } });
+  assert.equal(web.status, 201, JSON.stringify(web.body));
+  const social = (await create()).body.data;
+  const placed = web.body.data.order;
+  for (const key of ['subtotal', 'shippingFee', 'total', 'advancePaymentAmount', 'codCollectionAmount']) assert.equal(Number(social[key]), Number(placed[key]), key);
+});
+
+test('a cash on delivery order is confirmed, takes stock and can be found by where it came from', async () => {
+  const made = await create({ staffNote: 'Call after 5pm' });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const order = made.body.data;
+  assert.match(order.orderNumber, /^SOC-\d{8}-[0-9A-F]{10}$/);
+  assert.deepEqual([order.status, order.paymentStatus, order.source, order.sourceHandle, order.staffNote, order.createdByStaff.id, order.guestPhone], ['confirmed', 'paid', 'instagram', '@ram.styles', 'Call after 5pm', adminId, '+9779812345678']);
+  assert.equal(order.payments[0].status, 'success');
+  assert.equal(await stock(tee), 18);
+  const log = await prisma.inventoryLog.findFirstOrThrow();
+  assert.deepEqual([log.changeQty, log.source, log.referenceId], [-2, 'admin', order.id]);
+  const count = async (query: string) => (await api(`/admin/orders?${query}`)).body.data.length;
+  assert.deepEqual([await count('kind=social'), await count('source=instagram'), await count('source=whatsapp'), await count('kind=web'), await count('kind=pr'), await count('search=ram.styles')], [1, 1, 0, 0, 0, 1]);
+  assert.equal(await prisma.emailOutbox.count(), 0, 'no email address, no email');
+});
+
+test('an email address gets one confirmation', async () => {
+  assert.equal((await create({ paymentMethod: 'qr', customer: { name: 'Ram Thapa', phone: '9812345678', address: 'Main Road', email: 'Ram@Example.com' } })).status, 201);
+  assert.equal(await prisma.emailOutbox.count(), 1);
+});
+
+test('a running offer is used, and a changed price stops the order', async () => {
+  const before = (await preview()).body.data.delivery.total;
+  await prisma.saleCampaign.create({ data: { name: 'Winter', percent: 20, scope: SaleScope.all, startsAt: new Date(Date.now() - 60_000) } });
+  const stale = await api('/admin/orders', { method: 'POST', body: { ...form(), expectedTotal: before } });
+  assert.deepEqual([stale.status, stale.body.error?.code ?? stale.body.code], [409, 'PRICES_CHANGED']);
+  assert.equal(await stock(tee), 20);
+  const order = (await create()).body.data;
+  assert.equal(Number(order.subtotal), 3200);
+  assert.equal(order.items[0].saleName, 'Winter');
+});
+
+test('sending the same form twice makes one order', async () => {
+  const requestId = randomUUID();
+  const both = await Promise.all([create({ requestId }), create({ requestId })]);
+  assert.deepEqual(both.map((entry) => entry.status), [201, 201], JSON.stringify(both.map((entry) => entry.body)));
+  assert.equal(both[0]!.body.data.id, both[1]!.body.data.id);
+  assert.equal((await create({ requestId })).body.data.id, both[0]!.body.data.id);
+  assert.equal(await prisma.order.count(), 1);
+  assert.equal(await stock(tee), 18);
+});
+
+test('the last piece is sold once, and wrong forms change nothing', async () => {
+  const last = await Promise.all([1, 2].map(() => create({ items: [{ variantId: hoodie, qty: 1 }] })));
+  assert.deepEqual(last.map((entry) => entry.status).sort(), [201, 409]);
+  assert.equal(await stock(hoodie), 0);
+  assert.equal((await create({ paymentReceived: false })).status, 400);
+  assert.equal((await create({ source: 'website' })).status, 400);
+  assert.equal((await create({ customer: { name: 'Ram', phone: '12345678', address: 'Main Road' } })).status, 422);
+  assert.equal((await create({ items: [{ variantId: tee, qty: 1 }, { variantId: tee, qty: 1 }] })).status, 400);
+  await prisma.product.update({ where: { id: productId }, data: { status: ProductStatus.draft } });
+  assert.equal((await create()).status, 409);
+  assert.equal((await api('/admin/orders', { method: 'POST', body: form(), cookie: cashierCookie })).status, 403);
+  assert.equal((await api('/admin/orders', { method: 'POST', body: form(), cookie: null })).status, 401);
+  assert.equal(await prisma.order.count(), 1);
+  assert.equal(await stock(tee), 20);
+});
+
+test('create and book sends the parcel with the right amount to collect', async () => {
+  const cod = await create({ bookNow: true });
+  assert.equal(cod.body.bookingError, null);
+  assert.equal(cod.body.data.status, 'shipped');
+  assert.equal(cod.body.data.shipment.carrierOrderId, '7001');
+  assert.equal(bookings[0]!.cod_charge, '3600');
+  assert.equal(bookings[0]!.branch, 'ITAHARI');
+  assert.equal((await create({ bookNow: true, paymentMethod: 'qr' })).body.data.status, 'shipped');
+  assert.equal(bookings[1]!.cod_charge, '0', 'nothing is collected for a paid order');
+});
+
+test('when the courier is down the order stands and can be booked later', async () => {
+  courierDown = true;
+  const made = await create({ bookNow: true });
+  assert.equal(made.status, 201);
+  assert.ok(made.body.bookingError);
+  assert.equal(made.body.data.status, 'packed');
+  assert.equal(await stock(tee), 18);
+  courierDown = false;
+  assert.equal((await api(`/admin/orders/${made.body.data.id}/shipment/ncm`, { method: 'POST', body: {} })).status, 201);
+});
+
+test('a mistake can be cancelled, whichever way it was paid', async () => {
+  for (const paymentMethod of ['qr', 'cod']) {
+    const order = (await create({ paymentMethod })).body.data;
+    assert.equal(await stock(tee), 18);
+    const cancelled = await api(`/admin/orders/${order.id}/refund`, { method: 'PATCH', body: { action: 'request' } });
+    assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+    assert.deepEqual([cancelled.body.data.status, cancelled.body.data.refundStatus, Number(cancelled.body.data.refundAmount)], ['cancelled', 'pending', Number(order.advancePaymentAmount)]);
+    assert.equal(await stock(tee), 20);
+    assert.equal((await api(`/admin/orders/${order.id}/refund`, { method: 'PATCH', body: { action: 'complete' } })).body.data.refundStatus, 'completed');
+  }
+});
+
+test('reports say where online orders came from', async () => {
+  await create();
+  await create({ source: 'whatsapp', items: [{ variantId: tee, qty: 1 }] });
+  const { year, month, day } = localDateParts();
+  const today = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const report = (await api(`/admin/reports?from=${today}&to=${today}`)).body.data;
+  assert.deepEqual(report.orderSources, [{ source: 'Instagram', orders: 1, units: 2, netSales: 4000 }, { source: 'WhatsApp', orders: 1, units: 1, netSales: 2000 }]);
+});

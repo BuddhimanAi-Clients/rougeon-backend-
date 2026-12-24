@@ -9,6 +9,7 @@ import {
   WebPaymentMethod,
   MembershipAccrualSource,
   EmailKind,
+  OrderSource,
   Prisma,
 } from '@prisma/client';
 import { AppError } from '../../shared/errors/app-error.js';
@@ -128,117 +129,125 @@ export async function updateDelivery(id: string, input: UpdateDeliveryBody) {
 }
 
 export function verifyPayment(id: string, adminId: string, action: 'confirm' | 'reject') {
-  return orderRepository.runOrderTransaction(async (transaction) => {
-    if ((await orderRepository.lockOrder(transaction, id)).length === 0) {
-      throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
-    }
-    const order = await orderRepository.findOrderState(transaction, id);
-    if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
-    if (order.payments.length !== 1) {
-      throw new AppError(409, 'PAYMENT_STATE_CONFLICT', 'Order must have exactly one pending payment');
-    }
-    const paymentId = order.payments[0]!.id;
-    await orderRepository.lockPayment(transaction, paymentId);
-    const payment = await orderRepository.findPayment(transaction, paymentId);
-    if (!payment || payment.status !== PaymentStatus.pending_verification) {
-      throw new AppError(409, 'PAYMENT_ALREADY_VERIFIED', 'Payment was already verified');
-    }
+  return orderRepository.runOrderTransaction((transaction) => verifyPaymentInTransaction(transaction, id, adminId, action));
+}
 
-    const now = new Date();
-    if (action === 'reject') {
-      await orderRepository.updatePayment(transaction, paymentId, {
-        status: PaymentStatus.failed,
-        verifiedBy: adminId,
-        verifiedAt: now,
-      });
-      await orderRepository.updateOrderInTransaction(transaction, id, {
-        paymentStatus: OrderPaymentStatus.failed,
-      });
-      return orderRepository.findOrderDetailInTransaction(transaction, id);
-    }
+/** Confirms the payment of an order made in the same transaction. */
+export function confirmPaymentInTransaction(transaction: Prisma.TransactionClient, id: string, adminId: string) {
+  return verifyPaymentInTransaction(transaction, id, adminId, 'confirm');
+}
 
-    if (order.status !== OrderStatus.pending || order.paymentStatus !== OrderPaymentStatus.unpaid) {
-      throw new AppError(409, 'ORDER_STATE_CONFLICT', 'Order is not awaiting payment confirmation');
-    }
-    // Pre-COD QR orders were persisted before advancePaymentAmount existed and
-    // therefore carry the migration default of zero. They remain payable in
-    // full; COD orders always verify only their recorded advance.
-    const amountDue = order.paymentMethod === WebPaymentMethod.cod || order.advancePaymentAmount.gt(0)
-      ? order.advancePaymentAmount
-      : order.total;
-    if (!payment.amount.equals(amountDue)) {
-      throw new AppError(409, 'PAYMENT_AMOUNT_MISMATCH', 'Payment amount does not match order total');
-    }
-    for (const item of order.items) {
-      await changeInventory({
-        transaction,
-        variantId: item.variantId,
-        changeQty: -item.qty,
-        reason: InventoryReason.web_order,
-        source: InventorySource.website,
-        referenceId: id,
-      });
-    }
+async function verifyPaymentInTransaction(transaction: Prisma.TransactionClient, id: string, adminId: string, action: 'confirm' | 'reject') {
+  if ((await orderRepository.lockOrder(transaction, id)).length === 0) {
+    throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+  }
+  const order = await orderRepository.findOrderState(transaction, id);
+  if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+  if (order.payments.length !== 1) {
+    throw new AppError(409, 'PAYMENT_STATE_CONFLICT', 'Order must have exactly one pending payment');
+  }
+  const paymentId = order.payments[0]!.id;
+  await orderRepository.lockPayment(transaction, paymentId);
+  const payment = await orderRepository.findPayment(transaction, paymentId);
+  if (!payment || payment.status !== PaymentStatus.pending_verification) {
+    throw new AppError(409, 'PAYMENT_ALREADY_VERIFIED', 'Payment was already verified');
+  }
+
+  const now = new Date();
+  if (action === 'reject') {
     await orderRepository.updatePayment(transaction, paymentId, {
-      status: PaymentStatus.success,
+      status: PaymentStatus.failed,
       verifiedBy: adminId,
       verifiedAt: now,
-      paidAt: now,
     });
     await orderRepository.updateOrderInTransaction(transaction, id, {
-      paymentStatus: OrderPaymentStatus.paid,
-      status: OrderStatus.confirmed,
+      paymentStatus: OrderPaymentStatus.failed,
     });
-    let receiptEmail = order.guestEmail ?? undefined;
-    let customerName = order.guestName ?? 'Customer';
-    let eligibleNetSpend: Prisma.Decimal | undefined;
-    // Guests intentionally have no customerProfileId and never accrue membership.
-    if (order.customerProfileId) {
-      const accrual = await accrueMembership({
-        transaction,
-        customerProfileId: order.customerProfileId,
-        source: MembershipAccrualSource.web_order,
-        orderId: id,
-        netMerchandiseAmount: order.subtotal.minus(order.merchandiseDiscount),
-        now,
-      });
-      const customer = await transaction.customerProfile.findUnique({ where: { id: order.customerProfileId } });
-      receiptEmail = customer?.normalizedEmail ?? receiptEmail;
-      customerName = customer?.fullName ?? customerName;
-      eligibleNetSpend = accrual.membership.eligibleNetSpend;
-    }
-    if (receiptEmail) {
-      // One email carries both the confirmation and the itemised receipt.
-      const email = webOrderConfirmedEmail({
-        customerName,
-        eligibleNetSpend,
-        order: {
-          orderNumber: order.orderNumber,
-          createdAt: order.createdAt,
-          paymentMethod: order.paymentMethod,
-          items: order.items.map((item) => ({ ...item, lineTotal: item.price.mul(item.qty) })),
-          subtotal: order.subtotal,
-          merchandiseDiscount: order.merchandiseDiscount,
-          membershipDiscountPercent: order.membershipDiscountPercent,
-          tierName: tierName(order.membershipTierSnapshot),
-          shippingDeliveryFee: order.shippingDeliveryFee,
-          shippingPickupFee: order.shippingPickupFee,
-          shippingFee: order.shippingFee,
-          total: order.total,
-          advancePaymentAmount: order.advancePaymentAmount,
-          codCollectionAmount: order.codCollectionAmount,
-          delivery: { name: order.guestName, phone: order.guestPhone, fullAddress: order.guestFullAddress, city: order.guestCity },
-          collectBranch: order.shippingDeliveryType === 'Door2Branch' ? order.shippingBranch : null,
-        },
-      });
-      await createEmailOutbox({ kind: EmailKind.web_order_confirmation, recipientEmail: receiptEmail, deduplicationKey: `web-order-confirmed:${order.id}`, payload: email }, transaction);
-    }
     return orderRepository.findOrderDetailInTransaction(transaction, id);
+  }
+
+  if (order.status !== OrderStatus.pending || order.paymentStatus !== OrderPaymentStatus.unpaid) {
+    throw new AppError(409, 'ORDER_STATE_CONFLICT', 'Order is not awaiting payment confirmation');
+  }
+  // Pre-COD QR orders were persisted before advancePaymentAmount existed and
+  // therefore carry the migration default of zero. They remain payable in
+  // full; COD orders always verify only their recorded advance.
+  const amountDue = order.paymentMethod === WebPaymentMethod.cod || order.advancePaymentAmount.gt(0)
+    ? order.advancePaymentAmount
+    : order.total;
+  if (!payment.amount.equals(amountDue)) {
+    throw new AppError(409, 'PAYMENT_AMOUNT_MISMATCH', 'Payment amount does not match order total');
+  }
+  for (const item of order.items) {
+    await changeInventory({
+      transaction,
+      variantId: item.variantId,
+      changeQty: -item.qty,
+      reason: InventoryReason.web_order,
+      source: order.source === OrderSource.website ? InventorySource.website : InventorySource.admin,
+      referenceId: id,
+    });
+  }
+  await orderRepository.updatePayment(transaction, paymentId, {
+    status: PaymentStatus.success,
+    verifiedBy: adminId,
+    verifiedAt: now,
+    paidAt: now,
   });
+  await orderRepository.updateOrderInTransaction(transaction, id, {
+    paymentStatus: OrderPaymentStatus.paid,
+    status: OrderStatus.confirmed,
+  });
+  let receiptEmail = order.guestEmail ?? undefined;
+  let customerName = order.guestName ?? 'Customer';
+  let eligibleNetSpend: Prisma.Decimal | undefined;
+  // Guests intentionally have no customerProfileId and never accrue membership.
+  if (order.customerProfileId) {
+    const accrual = await accrueMembership({
+      transaction,
+      customerProfileId: order.customerProfileId,
+      source: MembershipAccrualSource.web_order,
+      orderId: id,
+      netMerchandiseAmount: order.subtotal.minus(order.merchandiseDiscount),
+      now,
+    });
+    const customer = await transaction.customerProfile.findUnique({ where: { id: order.customerProfileId } });
+    receiptEmail = customer?.normalizedEmail ?? receiptEmail;
+    customerName = customer?.fullName ?? customerName;
+    eligibleNetSpend = accrual.membership.eligibleNetSpend;
+  }
+  if (receiptEmail) {
+    // One email carries both the confirmation and the itemised receipt.
+    const email = webOrderConfirmedEmail({
+      customerName,
+      eligibleNetSpend,
+      order: {
+        orderNumber: order.orderNumber,
+        createdAt: order.createdAt,
+        paymentMethod: order.paymentMethod,
+        items: order.items.map((item) => ({ ...item, lineTotal: item.price.mul(item.qty) })),
+        subtotal: order.subtotal,
+        merchandiseDiscount: order.merchandiseDiscount,
+        membershipDiscountPercent: order.membershipDiscountPercent,
+        tierName: tierName(order.membershipTierSnapshot),
+        shippingDeliveryFee: order.shippingDeliveryFee,
+        shippingPickupFee: order.shippingPickupFee,
+        shippingFee: order.shippingFee,
+        total: order.total,
+        advancePaymentAmount: order.advancePaymentAmount,
+        codCollectionAmount: order.codCollectionAmount,
+        delivery: { name: order.guestName, phone: order.guestPhone, fullAddress: order.guestFullAddress, city: order.guestCity },
+        collectBranch: order.shippingDeliveryType === 'Door2Branch' ? order.shippingBranch : null,
+        placedOnWebsite: order.source === OrderSource.website,
+      },
+    });
+    await createEmailOutbox({ kind: EmailKind.web_order_confirmation, recipientEmail: receiptEmail, deduplicationKey: `web-order-confirmed:${order.id}`, payload: email }, transaction);
+  }
+  return orderRepository.findOrderDetailInTransaction(transaction, id);
 }
 
 /**
- * Cancelling a COD order creates a staff-visible refund task. Actual money is
+ * Cancelling a COD order, or any social order, creates a staff-visible refund task. Actual money is
  * returned manually; completion is recorded only after the staff member does it.
  */
 export function refundCodOrder(id: string, input: RefundOrderBody) {
@@ -246,7 +255,9 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
     if ((await orderRepository.lockOrder(transaction, id)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     const order = await orderRepository.findOrderForRefund(transaction, id);
     if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
-    if (order.paymentMethod !== WebPaymentMethod.cod) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Only prepaid COD advances can be refunded here. POS sales and full QR orders are not refundable.');
+    // An Admin typed a social order, so a mistake or a change of mind can be undone.
+    const isSocial = order.source !== OrderSource.website;
+    if (order.paymentMethod !== WebPaymentMethod.cod && !isSocial) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Only prepaid COD advances can be refunded here. POS sales and full QR orders are not refundable.');
 
     if (input.action === 'complete') {
       if (order.refundStatus !== RefundStatus.pending) throw new AppError(409, 'REFUND_NOT_PENDING', 'There is no pending manual refund for this order.');
@@ -255,13 +266,13 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
     }
 
     if (order.refundStatus) throw new AppError(409, 'REFUND_ALREADY_RECORDED', 'A refund has already been recorded for this order.');
-    if (order.paymentStatus !== OrderPaymentStatus.paid || order.advancePaymentAmount.lte(0)) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'The COD advance must be verified before it can be refunded.');
+    if (order.paymentStatus !== OrderPaymentStatus.paid || order.advancePaymentAmount.lte(0)) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'The payment must be verified before it can be refunded.');
     const shipment = order.shipment;
     if (bookingInProgress(shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is in progress. Try again in a moment.');
     // Only a completed return cancels an order that is booked with the courier.
     const wasReturned = shipment?.bookingStatus === ShipmentBookingStatus.booked && order.status === OrderStatus.cancelled;
     if (shipment?.bookingStatus === ShipmentBookingStatus.booked && !wasReturned) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'This order is with Nepal Can Move. A refund can be requested only after the parcel is returned to the store.');
-    if (!wasReturned && order.status !== OrderStatus.confirmed && order.status !== OrderStatus.packed) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Only confirmed or packed COD orders may be cancelled before courier handoff.');
+    if (!wasReturned && order.status !== OrderStatus.confirmed && order.status !== OrderStatus.packed) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Only confirmed or packed orders may be cancelled before courier handoff.');
 
     // The completed return has already restored stock.
     if (!wasReturned) {
@@ -273,7 +284,7 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
       status: OrderStatus.cancelled,
       refundStatus: RefundStatus.pending,
       refundAmount: order.advancePaymentAmount,
-      refundReason: input.reason ?? (wasReturned ? 'COD order returned to store' : 'Cancelled before courier handoff'),
+      refundReason: input.reason ?? (wasReturned ? 'Order returned to store' : 'Cancelled before courier handoff'),
       refundRequestedAt: new Date(),
     });
     return orderRepository.findOrderDetailInTransaction(transaction, id);

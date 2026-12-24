@@ -345,7 +345,7 @@ Logged-in only. Unique on `(userId, variantId)`.
 ## Order Tables (website)
 
 ### orders
-Website orders — guest or logged-in — and PR giveaways sent by courier. Delivery details, prices, discounts and fees are snapshotted at checkout.
+Website orders — guest or logged-in — social orders typed in by an Admin, and PR giveaways sent by courier. Delivery details, prices, discounts and fees are snapshotted at checkout.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -375,6 +375,11 @@ Website orders — guest or logged-in — and PR giveaways sent by courier. Deli
 | guestName, guestEmail, guestPhone, guestFullAddress, guestCity | nullable | delivery snapshot (filled for both guest and logged-in checkout) |
 | trackingRef | string, nullable | courier tracking reference |
 | posSaleId | FK → pos_sales.id, nullable, unique | set on a PR giveaway sent by courier; the stock left with that sale, and the order is free |
+| source | enum `OrderSource`, indexed | `website` (default), `instagram`, `facebook`, `tiktok`, `whatsapp`, `phone`, `other` |
+| sourceHandle | string, nullable | the customer's username where a social order was agreed |
+| staffNote | text, nullable | note for the team on a social order |
+| createdByStaffId | FK → User.id, nullable | Admin who typed in a social order |
+| requestId | string, nullable, unique | sent by the Admin form so a repeated request makes one order |
 | createdAt | datetime | |
 
 ### order_items

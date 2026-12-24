@@ -189,6 +189,7 @@ export async function syncNcmShipment(orderId: string) {
           customerName: order.customerProfile?.fullName ?? order.user?.name ?? order.guestName ?? 'Customer',
           order: {
             orderNumber: order.orderNumber,
+            placedOnWebsite: order.source === 'website',
             createdAt: order.createdAt,
             paymentMethod: order.paymentMethod,
             items: order.items.map((item) => ({ ...item, lineTotal: item.price.mul(item.qty) })),

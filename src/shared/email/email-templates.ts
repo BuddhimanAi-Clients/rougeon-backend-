@@ -240,6 +240,8 @@ export type WebOrderBill = {
   delivery?: { name: string | null; phone: string | null; fullAddress: string | null; city: string | null };
   // Set when the customer collects the parcel from this courier branch.
   collectBranch?: string | null | undefined;
+  // False for an order agreed in chat: it cannot be opened on the website.
+  placedOnWebsite?: boolean;
 };
 
 function webOrderRows(order: WebOrderBill, stage: 'confirmed' | 'delivered') {
@@ -267,8 +269,8 @@ function deliveryBlock(order: WebOrderBill) {
   return note(`<strong style="letter-spacing:1px;text-transform:uppercase;font-size:11px;color:${MUTED};">Delivering to</strong><br>${lines}`);
 }
 
-function orderLink(orderNumber: string) {
-  const site = storeUrl();
+function orderLink(orderNumber: string, placedOnWebsite = true) {
+  const site = placedOnWebsite ? storeUrl() : null;
   return site ? button('View your orders', `${site}/orders`) : `<p style="margin:0 0 20px 0;font-family:${FONT};font-size:13px;color:${MUTED};">Order ${escapeHtml(orderNumber)}</p>`;
 }
 
@@ -288,7 +290,7 @@ export function webOrderConfirmedEmail(input: { customerName: string; order: Web
     preheader: `Order ${order.orderNumber} confirmed - ${formatMoney(order.total)}`,
     heading: 'Your order is confirmed',
     intro: `Hi ${escapeHtml(input.customerName)}, we have verified your payment and your order is now being prepared. Your receipt is below.`,
-    body: `${metaTable(meta)}${itemsTable(order.items)}${totalsTable(rows)}${cod}${deliveryBlock(order)}${membership}<div style="padding-top:24px;">${orderLink(order.orderNumber)}</div>`,
+    body: `${metaTable(meta)}${itemsTable(order.items)}${totalsTable(rows)}${cod}${deliveryBlock(order)}${membership}<div style="padding-top:24px;">${orderLink(order.orderNumber, order.placedOnWebsite)}</div>`,
   });
   const text = [
     `Thank you, ${input.customerName}!`,

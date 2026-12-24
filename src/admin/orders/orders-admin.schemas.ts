@@ -1,4 +1,4 @@
-import { OrderPaymentStatus, OrderStatus } from '@prisma/client';
+import { OrderPaymentStatus, OrderSource, OrderStatus } from '@prisma/client';
 import { z } from 'zod';
 import { paginationQueryFields } from '../../shared/http/pagination.js';
 import { prDeliverySchema } from '../../shared/shipping/pr-delivery.schemas.js';
@@ -16,7 +16,9 @@ export const listOrdersQuerySchema = z
     paymentStatus: z.enum(OrderPaymentStatus).optional(),
     search: z.string().trim().min(1).max(180).optional(),
     // pr: PR giveaways sent by courier from the POS. web: website orders.
-    kind: z.enum(['web', 'pr']).optional(),
+    // social: orders agreed in chat or by phone.
+    kind: z.enum(['web', 'social', 'pr']).optional(),
+    source: z.enum(OrderSource).optional(),
     ...dateRangeFields,
   })
   .refine((value) => !value.from || !value.to || value.from <= value.to, {

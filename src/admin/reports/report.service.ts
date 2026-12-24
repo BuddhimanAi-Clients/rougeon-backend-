@@ -186,6 +186,15 @@ export function computeReport(data: PeriodData) {
     { label: 'Cash on delivery: collected by courier', amount: rupees(sum(webOrders.filter((row) => row.paymentMethod === 'Cash on delivery'), (row) => row.codToCollect)) },
   ];
 
+  // Where online orders were agreed: the website, or a chat an Admin typed in.
+  const sources = new Map<string, { orders: number; units: number; net: number }>();
+  for (const row of webOrders) {
+    const entry = sources.get(row.source) ?? { orders: 0, units: 0, net: 0 };
+    entry.orders += 1; entry.units += row.units; entry.net += row.net;
+    sources.set(row.source, entry);
+  }
+  const orderSources = [...sources].map(([source, row]) => ({ source, orders: row.orders, units: row.units, netSales: rupees(row.net) })).sort((a, b) => b.netSales - a.netSales);
+
   const discounts = {
     offers: rupees(sum(lines, (line) => line.offerDiscount)),
     member: rupees(sum(lines, (line) => line.memberDiscount)),
@@ -245,6 +254,7 @@ export function computeReport(data: PeriodData) {
     weekdays: weekdays.map((row, index) => ({ day: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][index]!, netSales: rupees(row.net), transactions: row.transactions })),
     hours: hours.map((row, hour) => ({ hour, netSales: rupees(row.net), transactions: row.transactions })),
     payments,
+    orderSources,
     products: productRows,
     categories: categoryRows,
     variants,
@@ -308,6 +318,7 @@ export async function reportOverview(query: ReportQuery) {
     series: { unit: daily ? 'day' : 'month', points: daily ? report.daily : report.monthly },
     weekdays: report.weekdays,
     payments: report.payments,
+    orderSources: report.orderSources,
     products: report.products.filter((row) => row.units > 0).slice(0, 15),
     categories: report.categories.filter((row) => row.units > 0 || row.stockNow > 0),
     staff: report.staff,

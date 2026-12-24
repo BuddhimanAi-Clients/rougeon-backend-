@@ -49,6 +49,17 @@ enum OrderStatus {
   cancelled
 }
 
+// Where an order was agreed. Anything but website was typed in by an Admin.
+enum OrderSource {
+  website
+  instagram
+  facebook
+  tiktok
+  whatsapp
+  phone
+  other
+}
+
 enum WebPaymentMethod {
   qr
   cod
@@ -223,6 +234,7 @@ model User {
   carts            Cart[]
   wishlistItems    WishlistItem[]
   orders           Order[]
+  createdOrders    Order[]          @relation("OrderCreator")
   verifiedPayments Payment[]      @relation("PaymentVerifier")
   posSales         PosSale[]      @relation("StaffSales")
   uploadedQrConfigurations PaymentQrConfiguration[] @relation("QrConfigurationUploader")
@@ -551,6 +563,13 @@ model Order {
   // Set for a PR giveaway sent by courier: the POS sale it came from. Such an
   // order is free, has no payment and is never counted as a sale.
   posSaleId         String?            @unique
+  source            OrderSource        @default(website)
+  // The customer's username where the order was agreed.
+  sourceHandle      String?
+  staffNote         String?            @db.Text
+  createdByStaffId  String?
+  // Sent by the Admin form, so a repeated request makes one order.
+  requestId         String?            @unique
   status            OrderStatus
   subtotal          Decimal            @db.Decimal(12, 2)
   shippingFee       Decimal            @db.Decimal(12, 2)
@@ -583,6 +602,7 @@ model Order {
   createdAt         DateTime           @default(now())
   user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
   customerProfile   CustomerProfile?   @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
+  createdByStaff    User?              @relation("OrderCreator", fields: [createdByStaffId], references: [id], onDelete: SetNull)
   notifications AdminNotification[]
   posSale           PosSale?           @relation(fields: [posSaleId], references: [id], onDelete: Restrict)
   shippingAddress   Address?           @relation(fields: [shippingAddressId], references: [id], onDelete: SetNull)
@@ -595,6 +615,7 @@ model Order {
   @@index([userId])
   @@index([customerProfileId])
   @@index([guestSessionId])
+  @@index([source])
   @@index([status])
   @@index([paymentStatus])
   @@index([createdAt])

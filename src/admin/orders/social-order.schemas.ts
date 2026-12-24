@@ -1,0 +1,40 @@
+import { OrderSource } from '@prisma/client';
+import { z } from 'zod';
+import { DEFAULT_DELIVERY_TYPE, DELIVERY_TYPES } from '../../shared/shipping/delivery-types.js';
+
+export const SOCIAL_SOURCES = [OrderSource.instagram, OrderSource.facebook, OrderSource.tiktok, OrderSource.whatsapp, OrderSource.phone, OrderSource.other] as const;
+
+const items = z.array(z.object({ variantId: z.string().trim().min(1).max(128), qty: z.number().int().min(1).max(999) }).strict()).min(1, 'Add at least one product').max(50)
+  .refine((lines) => new Set(lines.map((line) => line.variantId)).size === lines.length, 'Each colour and size can be listed once');
+const paymentMethod = z.enum(['qr', 'cod']);
+const deliveryType = z.enum(DELIVERY_TYPES).default(DEFAULT_DELIVERY_TYPE);
+const branch = z.string().trim().min(1, 'Choose the delivery area').max(120);
+
+// Without a delivery area the goods are priced and delivery is left open.
+export const socialOrderPreviewBodySchema = z.object({ items, paymentMethod, deliveryType, branch: branch.optional() }).strict();
+
+export const socialOrderBodySchema = z.object({
+  // Made by the browser, so pressing the button again never makes a second order.
+  requestId: z.uuid(),
+  source: z.enum(SOCIAL_SOURCES),
+  sourceHandle: z.string().trim().max(120).optional().transform((value) => value || undefined),
+  items,
+  customer: z.object({
+    name: z.string().trim().min(2, 'Enter the customer\'s name').max(120),
+    phone: z.string().trim().min(7, 'Enter the customer\'s phone number').max(32),
+    address: z.string().trim().min(5, 'Enter the full address').max(500),
+    email: z.email().max(320).optional(),
+  }).strict(),
+  branch,
+  deliveryType,
+  paymentMethod,
+  // The Admin has seen the money arrive; the order starts as confirmed.
+  paymentReceived: z.literal(true, 'Confirm that the payment was received'),
+  staffNote: z.string().trim().max(1_000).optional().transform((value) => value || undefined),
+  // The total the Admin told the customer. The order stops if it changed.
+  expectedTotal: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/),
+  bookNow: z.boolean().default(false),
+}).strict();
+
+export type SocialOrderPreviewBody = z.infer<typeof socialOrderPreviewBodySchema>;
+export type SocialOrderBody = z.infer<typeof socialOrderBodySchema>;

@@ -1,10 +1,19 @@
 import type { RequestHandler } from 'express';
 import { validatedBody, validatedParams, validatedQuery } from '../../shared/validation/validation.middleware.js';
 import type { ListOrdersQuery, OrderIdParams, RefundOrderBody, UpdateDeliveryBody, UpdateOrderStatusBody, VerifyPaymentBody } from './orders-admin.schemas.js';
+import type { SocialOrderBody, SocialOrderPreviewBody } from './social-order.schemas.js';
+import * as socialOrderService from './social-order.service.js';
 import * as orderService from './orders-admin.service.js';
 
 export const listOrders: RequestHandler = async (request, response) => {
   response.status(200).json(await orderService.getOrders(validatedQuery<ListOrdersQuery>(request)));
+};
+export const previewSocialOrder: RequestHandler = async (request, response) => {
+  response.status(200).json({ data: await socialOrderService.previewSocialOrder(validatedBody<SocialOrderPreviewBody>(request)) });
+};
+export const createSocialOrder: RequestHandler = async (request, response) => {
+  const { order, bookingError } = await socialOrderService.createSocialOrder(request.auth!.user.id, validatedBody<SocialOrderBody>(request));
+  response.status(201).json({ data: order, bookingError });
 };
 export const listPendingPayments: RequestHandler = async (request, response) => {
   response.status(200).json(await orderService.getPendingPayments(validatedQuery<ListOrdersQuery>(request)));

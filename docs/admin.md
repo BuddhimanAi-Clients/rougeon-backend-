@@ -121,9 +121,11 @@ PATCH /api/v1/admin/stock/:variantId/adjust        manual correction, +/- (reaso
 GET   /api/v1/admin/stock/logs                       view inventory_logs audit trail
 ```
 
-### Orders (website) — includes payment verification
+### Orders (website and social) — includes payment verification
 ```
-GET   /api/v1/admin/orders                        list/filter website orders and PR parcels (kind=web|pr)
+POST  /api/v1/admin/orders/preview                 price a social order: lines, stock problems, delivery, amount to pay now
+POST  /api/v1/admin/orders                         create a social order (see "Social orders")
+GET   /api/v1/admin/orders                        list/filter orders (kind=web|social|pr, source=instagram|facebook|tiktok|whatsapp|phone|other)
 GET   /api/v1/admin/orders/:id                       order detail (includes screenshot)
 PATCH /api/v1/admin/orders/:id/status                  update status, add tracking ref
 PATCH /api/v1/admin/orders/:id/delivery                correct a PR parcel's receiver before it is booked
@@ -134,6 +136,24 @@ PATCH /api/v1/admin/orders/:id/refund                         { action: request 
 POST  /api/v1/admin/orders/:id/shipment/ncm                   book the parcel with Nepal Can Move (see below)
 POST  /api/v1/admin/orders/:id/shipment/ncm/sync              refresh its courier status
 ```
+
+#### Social orders
+An order agreed on Instagram, Facebook, TikTok, WhatsApp or by phone, typed in by an Admin (Orders → New social order).
+It is an `orders` row with `source` other than `website` and a number starting with `SOC-`. After creation it is packed,
+booked, tracked and reported like a website order.
+
+- Body: `requestId` (UUID; the same id never makes a second order), `source`, `sourceHandle?`, `items[{ variantId, qty }]`,
+  `customer { name, phone, address, email? }`, `branch`, `deliveryType`, `paymentMethod` (`cod` or `qr`),
+  `paymentReceived: true`, `staffNote?`, `expectedTotal`, `bookNow`.
+- Prices, running offers, delivery fee and the cash on delivery advance are the website's (`splitPayment` in `src/shared/orders/`).
+  `409 PRICES_CHANGED` when the total differs from `expectedTotal`. No membership discount or accrual, like a guest order.
+- The Admin confirms the money arrived, so the order starts as `confirmed` and stock leaves in the same transaction.
+  An email address gets the normal confirmation email.
+- `bookNow` marks it packed and books Nepal Can Move (500 g). If that fails the order stands and the answer carries `bookingError`;
+  book it again with the normal route.
+- `PATCH /:id/refund` works for both payment methods here: before the courier has it, or after a return, it cancels the order,
+  restocks the items and opens a refund task. Website orders paid in full stay non-refundable.
+- Reports count them as online sales, and `orderSources` splits online sales by where they were agreed.
 
 ### POS sales log (read-only)
 ```

@@ -10,6 +10,7 @@ import { localDayBounds } from '../../shared/calendar/calendar.service.js';
 const orderDetailInclude = {
   user: { select: { id: true, name: true, email: true, phone: true } },
   shippingAddress: true,
+  createdByStaff: { select: { id: true, name: true } },
   posSale: { select: { id: true, saleNumber: true, cashierName: true, prRecipient: true, manualDiscountReason: true } },
   items: {
     include: {
@@ -26,10 +27,11 @@ const orderDetailInclude = {
   shipment: { include: { events: { orderBy: [{ occurredAt: 'asc' as const }, { receivedAt: 'asc' as const }] } } },
 } satisfies Prisma.OrderInclude;
 
-/** Orders made at the till (PR giveaways by courier) or on the website. */
+/** Orders made at the till (PR giveaways by courier), in chat or by phone, or on the website. */
 function kindFilter(kind: ListOrdersQuery['kind']): Prisma.OrderWhereInput {
   if (!kind) return {};
-  return { posSaleId: kind === 'pr' ? { not: null } : null };
+  if (kind === 'pr') return { posSaleId: { not: null } };
+  return { posSaleId: null, source: kind === 'social' ? { not: 'website' } : 'website' };
 }
 
 function dateFilter(from?: string, to?: string): Prisma.DateTimeFilter | undefined {
@@ -45,6 +47,7 @@ function orderWhere(query: ListOrdersQuery): Prisma.OrderWhereInput {
   const createdAt = dateFilter(query.from, query.to);
   return {
     ...kindFilter(query.kind),
+    ...(query.source ? { source: query.source, posSaleId: null } : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
     ...(createdAt ? { createdAt } : {}),
@@ -54,6 +57,7 @@ function orderWhere(query: ListOrdersQuery): Prisma.OrderWhereInput {
             { orderNumber: { contains: query.search, mode: 'insensitive' as const } },
             { guestName: { contains: query.search, mode: 'insensitive' as const } },
             { guestPhone: { contains: query.search, mode: 'insensitive' as const } },
+            { sourceHandle: { contains: query.search, mode: 'insensitive' as const } },
             { posSale: { is: { prRecipient: { contains: query.search, mode: 'insensitive' as const } } } },
             { user: { is: { name: { contains: query.search, mode: 'insensitive' as const } } } },
             { user: { is: { email: { contains: query.search, mode: 'insensitive' as const } } } },
@@ -103,6 +107,29 @@ export async function listPendingPayments(query: ListOrdersQuery) {
 
 export function findOrder(id: string) {
   return prisma.order.findUnique({ where: { id }, include: orderDetailInclude });
+}
+
+export function findOrderByRequestId(requestId: string) {
+  return prisma.order.findUnique({ where: { requestId }, select: { id: true } });
+}
+
+export function findVariantsForOrder(transaction: Prisma.TransactionClient, ids: string[]) {
+  return transaction.productVariant.findMany({ where: { id: { in: ids } }, include: { product: true } });
+}
+
+/** Always in the same order, so two orders for the same items wait instead of blocking each other. */
+export function lockVariants(transaction: Prisma.TransactionClient, ids: string[]) {
+  return transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT "id" FROM "product_variants" WHERE "id" = ANY(${ids}::text[]) ORDER BY "id" FOR UPDATE
+  `);
+}
+
+export function findActiveQrConfiguration(transaction: Prisma.TransactionClient) {
+  return transaction.paymentQrConfiguration.findFirst({ where: { isActive: true }, orderBy: { activatedAt: 'desc' } });
+}
+
+export function createOrder(transaction: Prisma.TransactionClient, data: Prisma.OrderUncheckedCreateInput) {
+  return transaction.order.create({ data, select: { id: true } });
 }
 
 export function findPaymentProof(orderId: string, paymentId: string) {

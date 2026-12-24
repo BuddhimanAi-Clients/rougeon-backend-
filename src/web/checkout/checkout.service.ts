@@ -17,6 +17,7 @@ import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/
 import { memberAlternatives, priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { notifyOrderPlaced, pushWaitingNotifications } from '../../shared/notifications/notification.service.js';
+import { splitPayment } from '../../shared/orders/payment-split.js';
 import { quoteDelivery } from '../../shared/shipping/rates.service.js';
 import type { CheckoutBody } from './checkout.schemas.js';
 import * as checkoutRepository from './checkout.repository.js';
@@ -178,19 +179,14 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
     const shippingDeliveryFee = deliveryQuote.deliveryFee;
     const shippingPickupFee = deliveryQuote.pickupFee;
     const shippingFee = deliveryQuote.total;
-    const total = discountedMerchandise.plus(shippingFee);
     const qrConfiguration = await checkoutRepository.findActivePaymentQrConfiguration(transaction);
     if (!qrConfiguration) {
       throw new AppError(503, 'PAYMENT_CONFIGURATION_UNAVAILABLE', 'Online payment instructions are not configured. Please try again later.');
     }
     const paymentMethod = input.paymentMethod;
-    const codMerchandiseAdvancePercent = paymentMethod === 'cod'
-      ? qrConfiguration.codMerchandiseAdvancePercent
-      : new Prisma.Decimal(0);
-    const advancePaymentAmount = paymentMethod === 'cod'
-      ? shippingFee.plus(discountedMerchandise.mul(codMerchandiseAdvancePercent).div(100)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP)
-      : total;
-    const codCollectionAmount = total.minus(advancePaymentAmount);
+    const { total, advancePercent: codMerchandiseAdvancePercent, advance: advancePaymentAmount, collection: codCollectionAmount } = splitPayment({
+      paymentMethod, merchandise: discountedMerchandise, shippingFee, advancePercent: qrConfiguration.codMerchandiseAdvancePercent,
+    });
     const order = await checkoutRepository.createOrder(transaction, {
       orderNumber: createOrderNumber(),
       status: OrderStatus.pending,

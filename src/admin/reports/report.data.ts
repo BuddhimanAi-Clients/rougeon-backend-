@@ -12,6 +12,9 @@ import { orderFigures, toPaisa } from '../purchasing/purchasing.calc.js';
  */
 
 export type Channel = 'Website' | 'POS';
+
+/** Where an online order was agreed. */
+export const ORDER_SOURCES = { website: 'Website', instagram: 'Instagram', facebook: 'Facebook', tiktok: 'TikTok', whatsapp: 'WhatsApp', phone: 'Phone', other: 'Other chat' } as const;
 export type CostSource = 'purchases' | 'cost price' | 'missing';
 
 export type SaleLine = {
@@ -160,7 +163,7 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
 
   const lines: SaleLine[] = [];
   const giveaways: GiveawayLine[] = [];
-  const webOrderRows: Array<{ at: Date; orderNumber: string; status: string; customer: string; phone: string; city: string; paymentMethod: string; items: number; units: number; merchandise: number; memberDiscount: number; net: number; shipping: number; total: number; advance: number; codToCollect: number; cancelled: boolean }> = [];
+  const webOrderRows: Array<{ at: Date; orderNumber: string; source: string; handle: string; status: string; customer: string; phone: string; city: string; paymentMethod: string; items: number; units: number; merchandise: number; memberDiscount: number; net: number; shipping: number; total: number; advance: number; codToCollect: number; cancelled: boolean }> = [];
   for (const order of webOrders) {
     const paidAt = order.payments[0]?.paidAt;
     // Counted once, on the day its first payment was verified.
@@ -170,7 +173,7 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
     const merchandise = order.items.reduce((sum, item) => sum + toPaisa(item.price) * item.qty, 0);
     const memberDiscount = toPaisa(order.merchandiseDiscount);
     webOrderRows.push({
-      at: paidAt, orderNumber: order.orderNumber, status: order.status, customer, phone: order.customerProfile?.normalizedPhone ?? order.guestPhone ?? '', city: order.guestCity ?? '',
+      at: paidAt, orderNumber: order.orderNumber, source: ORDER_SOURCES[order.source], handle: order.sourceHandle ?? '', status: order.status, customer, phone: order.customerProfile?.normalizedPhone ?? order.guestPhone ?? '', city: order.guestCity ?? '',
       paymentMethod: order.paymentMethod === 'cod' ? 'Cash on delivery' : 'QR (prepaid)',
       items: order.items.length, units: order.items.reduce((sum, item) => sum + item.qty, 0),
       merchandise, memberDiscount, net: merchandise - memberDiscount, shipping: toPaisa(order.shippingFee), total: toPaisa(order.total),

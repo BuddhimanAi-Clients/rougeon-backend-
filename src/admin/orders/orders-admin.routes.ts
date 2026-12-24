@@ -9,10 +9,13 @@ import {
   updateOrderStatusBodySchema,
   verifyPaymentBodySchema,
 } from './orders-admin.schemas.js';
+import { socialOrderBodySchema, socialOrderPreviewBodySchema } from './social-order.schemas.js';
 
 export const ordersAdminRouter = Router();
 
 ordersAdminRouter.get('/', validateRequest({ query: listOrdersQuerySchema }), orderController.listOrders);
+ordersAdminRouter.post('/', validateRequest({ body: socialOrderBodySchema }), orderController.createSocialOrder);
+ordersAdminRouter.post('/preview', validateRequest({ body: socialOrderPreviewBodySchema }), orderController.previewSocialOrder);
 ordersAdminRouter.get('/pending-payments', validateRequest({ query: listOrdersQuerySchema }), orderController.listPendingPayments);
 ordersAdminRouter.get('/:id', validateRequest({ params: orderIdParamsSchema }), orderController.getOrder);
 ordersAdminRouter.get('/:id/payments/:paymentId/proof', orderController.getPaymentProof);
