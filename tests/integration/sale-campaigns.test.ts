@@ -183,6 +183,102 @@ test('one offer can give each product its own discount, the same on the website 
   assert.deepEqual(await prices(), { hoodie: '3999.00', pant: '3600.00' });
 });
 
+test('colours of one product can have their own discount, everywhere it is sold', async () => {
+  const tee = await prisma.product.create({
+    data: {
+      categoryId: shop.tops, name: 'tee', slug: 'tee', description: 'tee', images: ['https://cdn.example.com/tee.png'], status: ProductStatus.active,
+      variants: { create: [['blue', 'S'], ['blue', 'M'], ['red', 'S'], ['green', 'S']].map(([color, size]) => ({ sku: `tee-${color}-${size}`, size: size!, color: color!, price: '1000.00', stockQty: 20 })) },
+    },
+    include: { variants: true },
+  });
+  const id = (sku: string) => tee.variants.find((variant) => variant.sku === `tee-${sku}`)!.id;
+  const offer = {
+    name: 'Colours', scope: 'products', percent: 70, productIds: [tee.id, shop.pant],
+    productPercents: [{ productId: tee.id, percent: 10 }, { productId: shop.pant, percent: 50 }],
+    variantPercents: [{ variantId: id('red-S'), percent: 0 }, { variantId: id('green-S'), percent: 70 }],
+  };
+  try {
+    const post = (fields: Record<string, unknown>) => api('/admin/sale-campaigns', { method: 'POST', cookie: adminCookie, body: campaign({ ...offer, ...fields }) });
+    assert.equal((await post({ variantPercents: [{ variantId: id('red-S'), percent: 71 }] })).status, 400);
+    assert.equal((await post({ productPercents: [] })).status, 400);
+    assert.equal((await post({ variantPercents: [{ variantId: shop.hoodieVariant, percent: 5 }] })).status, 422);
+    const saved = await createCampaign(offer);
+    assert.deepEqual(saved.range, { min: 10, max: 70 });
+
+    for (const channel of ['web', 'pos']) {
+      const product = (await api(`/products/tee?channel=${channel}`)).body.data;
+      const bySku = Object.fromEntries(product.variants.map((variant: any) => [variant.sku, [variant.price, variant.sale?.percent ?? null]]));
+      assert.deepEqual(bySku, { 'tee-blue-S': ['900.00', 10], 'tee-blue-M': ['900.00', 10], 'tee-red-S': ['1000.00', null], 'tee-green-S': ['300.00', 70] });
+      assert.deepEqual([product.minPrice, product.sale.percent, product.sale.isUpTo], ['300.00', 70, true]);
+    }
+
+    // A new red size stays at the normal price, like the other red sizes.
+    await prisma.productVariant.create({ data: { productId: tee.id, sku: 'tee-red-M', size: 'M', color: 'Red', price: '1000.00', stockQty: 5 } });
+    const newSize = (await api('/products/tee')).body.data.variants.find((variant: any) => variant.sku === 'tee-red-M');
+    assert.equal(newSize.originalPrice, null);
+
+    // Shopping by discount.
+    assert.deepEqual((await api('/sales/discounts')).body.data, [{ percent: 70, products: 1 }, { percent: 50, products: 1 }, { percent: 10, products: 1 }]);
+    assert.deepEqual(Object.keys(await prices('&discount=10')), ['tee']);
+    assert.deepEqual(Object.keys(await prices('&discount=50')), ['pant']);
+    assert.deepEqual(await prices('&discount=30'), {});
+    const [banner] = (await api('/sales/current')).body.data;
+    assert.deepEqual([banner.percent, banner.isUpTo, banner.bannerStyle, banner.colors], [70, true, 'products', null]);
+    assert.deepEqual(banner.products.map((product: any) => [product.slug, product.color, product.percent, product.price]), [['tee', 'green', 70, '300.00'], ['pant', 'Black', 50, '2250.00']]);
+
+    // Bag, checkout and till charge each colour its own price.
+    const first = await api('/cart/items', { method: 'POST', body: { variantId: id('green-S'), qty: 1 } });
+    const cookie = first.cookie!;
+    assert.equal((await api('/cart/items', { method: 'POST', cookie, body: { variantId: id('red-S'), qty: 1 } })).body.data.subtotal, '1300.00');
+    const guest = { name: 'Buyer', email: 'buyer3@example.com', phone: '9800000003', fullAddress: 'Boudha, Kathmandu', city: 'Kathmandu' };
+    const placed = await api('/checkout', { method: 'POST', cookie, body: { guest, paymentMethod: 'qr', expectedSubtotal: '1300.00' } });
+    assert.equal(placed.status, 201, JSON.stringify(placed.body));
+    const buyer = await prisma.customerProfile.create({ data: { fullName: 'Colour Buyer', normalizedPhone: '9800000011', normalizedEmail: 'colour@example.com', birthDate: new Date('2000-01-01'), preferredCalendar: 'AD' } });
+    const sold = await createSale(staffId, { items: [{ variantId: id('blue-S'), qty: 1 }, { variantId: id('red-S'), qty: 1 }, { variantId: id('green-S'), qty: 1 }], paymentMethod: 'cash', customerProfileId: buyer.id, expectedSubtotal: '2200.00' });
+    assert.equal(sold.total, '2200.00');
+  } finally {
+    // The other tests count on two products; sold lines keep pointing at the variants.
+    await prisma.product.update({ where: { id: tee.id }, data: { status: ProductStatus.archived } });
+  }
+});
+
+test('the biggest discounts lead the shop until an administrator turns that off', async () => {
+  const slugs = async (query = '') => Object.keys(await prices(query));
+  const usual = await slugs();
+  const last = usual.at(-1)!;
+  const settings = (offersFirst: boolean) => api('/admin/sale-campaigns/settings', { method: 'PUT', cookie: adminCookie, body: { offersFirst } });
+  try {
+    assert.equal((await api('/admin/sale-campaigns/settings')).status, 401);
+    assert.deepEqual((await api('/admin/sale-campaigns/settings', { cookie: adminCookie })).body.data, { offersFirst: true });
+    await createCampaign({ scope: 'products', productIds: [last === 'hoodie' ? shop.hoodie : shop.pant] });
+    assert.equal((await slugs())[0], last);
+    // "New arrivals" and the counter keep the shop's own order.
+    assert.deepEqual(await slugs('&sort=newest'), usual);
+    assert.deepEqual(await slugs('&channel=pos'), usual);
+    assert.equal((await settings(false)).status, 200);
+    assert.deepEqual(await slugs(), usual);
+    assert.equal((await slugs('&sort=discount'))[0], last);
+  } finally {
+    await prisma.siteSetting.deleteMany({ where: { key: 'offers-first' } });
+  }
+});
+
+test('an offer keeps its own banner colours, and a copy keeps its photo', async () => {
+  const bad = await api('/admin/sale-campaigns', { method: 'POST', cookie: adminCookie, body: campaign({ colors: { background: 'red', accent: '#ffffff' } }) });
+  assert.equal(bad.status, 400);
+  const offer = await createCampaign({ colors: { background: '#102030', accent: '#FFD400' }, bannerStyle: 'photo' });
+  const [banner] = (await api('/sales/current')).body.data;
+  assert.deepEqual(banner.colors, { background: '#102030', accent: '#ffd400' });
+  await prisma.saleCampaign.update({ where: { id: offer.id }, data: { bannerImageUrl: 'https://cdn.example.com/banner.jpg', bannerImageKey: 'site/banner.jpg' } });
+  const copy = await createCampaign({ name: 'Copy', startsAt: hours(1), bannerStyle: 'photo', copyBannerFrom: offer.id });
+  assert.equal(copy.bannerImageUrl, 'https://cdn.example.com/banner.jpg');
+  assert.equal('bannerImageKey' in copy, false);
+  // The original still uses the photo, so removing it from the copy deletes no file.
+  const removed = await api(`/admin/sale-campaigns/${copy.id}/banner`, { method: 'DELETE', cookie: adminCookie });
+  assert.equal(removed.body.data.bannerImageUrl, null);
+  assert.equal((await api(`/admin/sale-campaigns/${offer.id}/banner`, { method: 'PUT', cookie: adminCookie })).status, 400);
+});
+
 test('a website-only sale does not reach the POS', async () => {
   await createCampaign({ appliesInStore: false });
   assert.equal((await prices()).hoodie, '3999.00');

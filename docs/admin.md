@@ -380,6 +380,10 @@ POST   /api/v1/admin/sale-campaigns/:id/pause    prices go back to normal until 
 POST   /api/v1/admin/sale-campaigns/:id/resume
 POST   /api/v1/admin/sale-campaigns/:id/end      end now
 DELETE /api/v1/admin/sale-campaigns/:id
+PUT    /api/v1/admin/sale-campaigns/:id/banner   upload the banner photo (multipart `image`); sets `bannerStyle` to photo
+DELETE /api/v1/admin/sale-campaigns/:id/banner
+GET    /api/v1/admin/sale-campaigns/settings     { offersFirst }
+PUT    /api/v1/admin/sale-campaigns/settings     { offersFirst }
 ```
 
 Body: `name`, `headline` (or null), `percent` (1-90), `scope` (`all`, `categories`, `products`),
@@ -387,7 +391,17 @@ Body: `name`, `headline` (or null), `percent` (1-90), `scope` (`all`, `categorie
 `stackWithMembership`. With scope `products`, `productIds` are the products on sale; with the other scopes
 they are the products left out. For an "up to 70%" offer send scope `products` with `productPercents`
 (`[{ productId, percent }]`, exactly one per chosen product); `percent` is then the limit no product may
-pass. Leave `productPercents` out or empty to give every product `percent`. Orders and receipts keep their own copy of the price and sale name, so
+pass. Leave `productPercents` out or empty to give every product `percent`.
+
+- `variantPercents` (`[{ variantId, percent }]`, only together with `productPercents`) gives a colour or size
+  another discount than its product; 0 keeps its normal price. A size added later follows its colour.
+- `colors` (`{ background, accent }` as `#rrggbb`, or null) replaces the colours of `theme` on the banner.
+- `bannerStyle` is `products` (the offer's products swipe past) or `photo`. `copyBannerFrom` (create only) is
+  the id of an offer whose banner photo the new one takes over.
+- `offersFirst` (on by default): while an offer runs, the website's `featured` order lists the biggest
+  discounts first. The shop's own order is not changed and returns when the offer ends.
+
+Orders and receipts keep their own copy of the price and sale name, so
 changing or deleting a campaign never changes past sales.
 
 ### Courier booking (Nepal Can Move)

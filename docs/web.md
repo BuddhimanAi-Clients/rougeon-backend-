@@ -111,13 +111,20 @@ Sales:
 
 - While a product is on sale, each variant's `price` is the sale price and `originalPrice` the normal one
   (otherwise null). The product carries `minPrice`, `minOriginalPrice` and
-  `sale { id, name, percent, endsAt, showCountdown, theme, stackWithMembership } | null`.
+  `sale { id, name, percent, endsAt, showCountdown, theme, stackWithMembership, isUpTo } | null`.
+  Each variant has its own `sale` (or null), because colours and sizes can have different discounts; the
+  product's `sale` is then the biggest one with `isUpTo: true`.
+- `discount=N` lists products with a colour or size at exactly N% off. `GET /api/v1/sales/discounts` gives the
+  discounts running now with their product count: `[{ percent, products }]`, biggest first.
+- `sort=featured` (the default) is the shop's own order, with the biggest discounts first while an offer runs if
+  the admin left that on. `sort=discount` always puts the biggest first; `sort=newest` never does.
 - `onSale=true` lists only products on sale. Price filters and sorting use the sale price.
 - `channel=pos` gives in-store prices, without website-only sales; the default is `web`.
 - `GET /api/v1/sales/current` lists the live sales, widest first, for the bar, banner and countdown:
-  `id`, `name`, `headline`, `percent`, `isUpTo`, `scope`, `coversEverything`, `startsAt`, `endsAt`, `showCountdown`, `theme`.
+  `id`, `name`, `headline`, `percent`, `isUpTo`, `scope`, `coversEverything`, `startsAt`, `endsAt`, `showCountdown`, `theme`,
+  `colors`, `bannerStyle`, `bannerImageUrl` and `products` (up to 8 in stock for the moving banner).
   `isUpTo` is true when products in the sale have different discounts; `percent` is then the biggest one on a
-  visible product. The `sale.percent` on a product is always that product's own discount.
+  visible product.
 
 The homepage reuses the Product endpoint, for example:
 

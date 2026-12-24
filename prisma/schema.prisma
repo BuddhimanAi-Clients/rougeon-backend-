@@ -386,6 +386,12 @@ model ProductImport {
   @@map("product_imports")
 }
 
+enum SaleBannerStyle {
+  // A moving row of the products on sale.
+  products
+  photo
+}
+
 // A scheduled discount, for example "Black Friday, 20% off everything". Product
 // prices are never edited: the sale price is worked out from this row while the
 // campaign is live, so nothing has to be put back when it ends.
@@ -408,6 +414,14 @@ model SaleCampaign {
   stackWithMembership Boolean   @default(false)
   showCountdown       Boolean   @default(true)
   theme               SaleTheme @default(classic)
+  // The admin's own colours ("#rrggbb") in place of the theme's.
+  bannerColor         String?
+  bannerAccent        String?
+  // What the website banner shows beside the words.
+  bannerStyle         SaleBannerStyle @default(products)
+  // The admin's own photo for style "photo"; without one the theme's photo is used.
+  bannerImageUrl      String?
+  bannerImageKey      String?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
   // Scope "categories": the categories on sale.
@@ -417,6 +431,8 @@ model SaleCampaign {
   // Scope "products" only: a discount of its own for each product ("up to 70%").
   // Empty when every product gets the same percent.
   productPercents     SaleCampaignPercent[]
+  // Colours or sizes whose discount differs from their product's. 0 is not on sale.
+  variantPercents     SaleCampaignVariantPercent[]
 
   @@index([startsAt, endsAt])
   @@map("sale_campaigns")
@@ -432,6 +448,18 @@ model SaleCampaignPercent {
   @@id([campaignId, productId])
   @@index([productId])
   @@map("sale_campaign_percents")
+}
+
+model SaleCampaignVariantPercent {
+  campaignId String
+  variantId  String
+  percent    Int
+  campaign   SaleCampaign   @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  variant    ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, variantId])
+  @@index([variantId])
+  @@map("sale_campaign_variant_percents")
 }
 
 model ProductVariant {
@@ -455,6 +483,7 @@ model ProductVariant {
   posSaleItems  PosSaleItem[]
   purchaseOrderItems PurchaseOrderItem[]
   supplierReturnItems SupplierReturnItem[]
+  salePercents  SaleCampaignVariantPercent[]
 
   @@index([productId])
   @@map("product_variants")

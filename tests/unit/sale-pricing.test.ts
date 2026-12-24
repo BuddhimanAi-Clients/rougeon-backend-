@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Prisma } from '@prisma/client';
 import { computeMembershipDiscount } from '../../src/shared/membership/discount.js';
-import { memberAlternatives, priceVariant, type ActiveSale } from '../../src/shared/promotions/sale-pricing.js';
+import { memberAlternatives, priceVariant, resolveVariantPercents, type ActiveSale } from '../../src/shared/promotions/sale-pricing.js';
 
 const d = (value: string) => new Prisma.Decimal(value);
 const sale = (fields: Partial<ActiveSale>): ActiveSale => ({
   id: 'sale', name: 'Sale', headline: null, percent: 10, scope: 'all', startsAt: new Date(0), endsAt: null,
-  stackWithMembership: false, showCountdown: true, theme: 'classic', productIds: new Set(), categoryIds: new Set(), ...fields,
+  stackWithMembership: false, showCountdown: true, theme: 'classic', productIds: new Set(), categoryIds: new Set(), variantIds: new Set(), skippedVariantIds: new Set(), ...fields,
 });
-const variant = (price: string, id = 'p1', categoryId = 'c1') => ({ price: d(price), product: { id, categoryId } });
+const variant = (price: string, id = 'p1', categoryId = 'c1', variantId = `${id}-v`) => ({ id: variantId, price: d(price), product: { id, categoryId } });
 
 test('a sale price is rounded down to a whole rupee', () => {
   const result = priceVariant([sale({ percent: 15 })], variant('4999.00'));
@@ -35,6 +35,29 @@ test('scope decides which products are on sale', () => {
   const picked = [sale({ scope: 'products', productIds: new Set(['p1']) })];
   assert.ok(priceVariant(picked, variant('100.00')).sale);
   assert.equal(priceVariant(picked, variant('100.00', 'p2')).sale, null);
+});
+
+test('a colour can have another discount than its product, or none', () => {
+  // Blue follows the product at 10%, red is not on sale, green gets 40%.
+  const entries = [
+    sale({ scope: 'products', percent: 10, productIds: new Set(['p1']), skippedVariantIds: new Set(['red', 'green']) }),
+    sale({ scope: 'products', percent: 40, variantIds: new Set(['green']) }),
+  ];
+  const price = (id: string) => priceVariant(entries, variant('1000.00', 'p1', 'c1', id)).price.toFixed(2);
+  assert.deepEqual([price('blue'), price('red'), price('green')], ['900.00', '1000.00', '600.00']);
+  // A store-wide offer still reaches the colour this one leaves out.
+  assert.equal(priceVariant([...entries, sale({ percent: 5 })], variant('1000.00', 'p1', 'c1', 'red')).price.toFixed(2), '950.00');
+});
+
+test('a size added later follows its colour when the other sizes agree', () => {
+  const sizes = ['S', 'M', 'L'].flatMap((size) => ['Red', 'blue', 'Green'].map((color) => ({ id: `${color}-${size}`, productId: 'p1', color })));
+  const percents = resolveVariantPercents([
+    { variantId: 'Red-S', percent: 0 }, { variantId: 'Red-M', percent: 0 },
+    { variantId: 'Green-S', percent: 20 }, { variantId: 'Green-M', percent: 30 },
+  ], sizes);
+  assert.equal(percents.get('Red-L'), 0);
+  assert.equal(percents.has('Green-L'), false);
+  assert.equal(percents.has('blue-L'), false);
 });
 
 test('overlapping sales never add up: the biggest one wins', () => {

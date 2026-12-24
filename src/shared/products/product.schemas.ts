@@ -25,11 +25,15 @@ export const publicProductListQuerySchema = z
       .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
       .optional(),
     search: z.string().trim().min(1).max(180).optional(),
-    sort: z.enum(['newest', 'price_asc', 'price_desc']).default('newest'),
+    // "newest" is always the shop's own order; "featured" also puts the biggest
+    // discounts first while an offer runs, unless an Admin turned that off.
+    sort: z.enum(['featured', 'newest', 'discount', 'price_asc', 'price_desc']).default('featured'),
     minPrice: priceQuerySchema.optional(),
     maxPrice: priceQuerySchema.optional(),
     // Only products in a live sale.
     onSale: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+    // Only products with exactly this discount.
+    discount: z.coerce.number().int().min(1).max(90).optional(),
     channel: channelQuerySchema,
   })
   .superRefine((value, context) => {

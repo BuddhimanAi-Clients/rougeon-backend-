@@ -291,9 +291,13 @@ by themselves when a sale ends or is paused.
 | stackWithMembership | boolean | default `false`; `true` adds the member discount on top of the sale price |
 | showCountdown | boolean | default `true` |
 | theme | `SaleTheme` | |
+| bannerColor, bannerAccent | string, nullable | the admin's own banner colours; null = those of the theme |
+| bannerStyle | `SaleBannerStyle` | `products` (default) or `photo` |
+| bannerImageUrl, bannerImageKey | string, nullable | uploaded banner photo; null = the theme's photo |
 | categories | many-to-many | for scope `categories`; subcategories are included |
 | products | many-to-many | scope `products`: the products on sale; other scopes: the products left out |
 | productPercents | `sale_campaign_percents` | scope `products` only: one row per product (`campaignId`, `productId`, `percent`) when discounts differ; empty = all get `percent` |
+| variantPercents | `sale_campaign_variant_percents` | a colour or size with another discount than its product (`campaignId`, `variantId`, `percent`); 0 = normal price |
 | createdAt, updatedAt | datetime | |
 
 Rules: sale prices are whole rupees, rounded down; when several sales cover a product the biggest

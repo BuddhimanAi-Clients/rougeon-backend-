@@ -1,6 +1,6 @@
 import { Prisma, ProductStatus } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
-import { onSaleSql, salePriceSql, type ActiveSale } from '../promotions/sale-pricing.js';
+import { onSaleSql, salePercentSql, salePriceSql, type ActiveSale } from '../promotions/sale-pricing.js';
 import type { PublicProductListQuery } from './product.schemas.js';
 
 type ProductIdRow = { id: string };
@@ -35,6 +35,7 @@ function publicProductConditions(query: PublicProductListQuery, sales: readonly 
     );
   }
   if (query.onSale) conditions.push(onSaleSql(sales));
+  if (query.discount !== undefined) conditions.push(Prisma.sql`${salePercentSql(sales)} = ${query.discount}::int`);
 
   return Prisma.join(conditions, ' AND ');
 }
@@ -53,7 +54,10 @@ function publicProductOrder(query: PublicProductListQuery, sales: readonly Activ
   }
   // "newest" is the shop's own order: products the Admin has not placed yet
   // (newest first), then the ones they dragged into place.
-  return Prisma.sql`${availability}, p."position" ASC NULLS FIRST, p."createdAt" DESC, p."id" ASC`;
+  const shopOrder = Prisma.sql`p."position" ASC NULLS FIRST, p."createdAt" DESC, p."id" ASC`;
+  return query.sort === 'discount'
+    ? Prisma.sql`${availability}, MAX(${salePercentSql(sales)}) DESC, ${shopOrder}`
+    : Prisma.sql`${availability}, ${shopOrder}`;
 }
 
 export async function listPublicProducts(query: PublicProductListQuery, sales: readonly ActiveSale[]) {

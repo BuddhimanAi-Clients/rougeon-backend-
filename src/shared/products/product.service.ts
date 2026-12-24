@@ -1,8 +1,8 @@
 import type { Prisma } from '@prisma/client';
 import { AppError } from '../errors/app-error.js';
 import { paginatedResult } from '../http/pagination.js';
-import { applySale, saleForProduct, saleSummary, type ActiveSale, type SaleChannel } from '../promotions/sale-pricing.js';
-import { getActiveSales } from '../promotions/sale.service.js';
+import { applySale, saleForItem, saleSummary, type ActiveSale, type SaleChannel } from '../promotions/sale-pricing.js';
+import { getActiveSales, getOffersFirst } from '../promotions/sale.service.js';
 import * as productRepository from './product.repository.js';
 import type { PublicProductListQuery } from './product.schemas.js';
 
@@ -21,8 +21,11 @@ export function toPublicProduct(
   sales: readonly ActiveSale[],
   includeExactStock = false,
 ) {
-  const sale = saleForProduct(sales, { productId: product.id, categoryId: product.categoryId });
-  const pricing = product.variants.map((variant) => applySale(variant.price, sale));
+  const pricing = product.variants.map((variant) =>
+    applySale(variant.price, saleForItem(sales, { variantId: variant.id, productId: product.id, categoryId: product.categoryId })));
+  // Colours and sizes can have different discounts; the product shows the biggest.
+  const percents = pricing.map((entry) => entry.sale?.percent ?? 0);
+  const biggest = pricing[percents.indexOf(Math.max(...percents))]?.sale ?? null;
   const variants = product.variants.map((variant, index) => ({
     id: variant.id,
     sku: variant.sku,
@@ -31,6 +34,7 @@ export function toPublicProduct(
     price: pricing[index]!.price.toFixed(2),
     // The normal price while the variant is on sale, otherwise null.
     originalPrice: pricing[index]!.originalPrice?.toFixed(2) ?? null,
+    sale: saleSummary(pricing[index]!.sale),
     available: variant.stockQty > 0,
     // The storefront uses this only to prevent selecting an impossible quantity.
     // Checkout and inventory deductions still enforce the authoritative value.
@@ -55,7 +59,8 @@ export function toPublicProduct(
     variants,
     minPrice: cheapest?.price.toFixed(2) ?? null,
     minOriginalPrice: cheapest?.originalPrice?.toFixed(2) ?? null,
-    sale: saleSummary(pricing.find((entry) => entry.sale)?.sale ?? null),
+    // `isUpTo`: not every variant has this discount.
+    sale: biggest && { ...saleSummary(biggest)!, isUpTo: Math.min(...percents) < biggest.percent },
     available: variants.some((variant) => variant.available),
   };
 }
@@ -65,7 +70,9 @@ export async function getPublicProducts(
   includeExactStock = false,
 ) {
   const sales = await getActiveSales(query.channel);
-  const { products, total } = await productRepository.listPublicProducts(query, sales);
+  // The counter keeps the shop's own order.
+  const offersLead = query.sort === 'featured' && query.channel === 'web' && sales.length > 0 && await getOffersFirst();
+  const { products, total } = await productRepository.listPublicProducts(offersLead ? { ...query, sort: 'discount' } : query, sales);
   return paginatedResult(
     products.map((product) => toPublicProduct(product, sales, includeExactStock)),
     total,

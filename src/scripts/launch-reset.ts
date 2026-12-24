@@ -22,7 +22,7 @@ export const WIPED_TABLES = [
   'cart_items', 'carts', 'wishlist_items', 'addresses', 'customer_profiles',
   'inventory_logs', 'product_imports',
   'supplier_payments', 'supplier_return_items', 'supplier_returns', 'goods_receipt_items', 'goods_receipts', 'purchase_order_items', 'purchase_orders', 'suppliers',
-  '_CategoryToSaleCampaign', '_ProductToSaleCampaign', 'sale_campaign_percents', 'sale_campaigns',
+  '_CategoryToSaleCampaign', '_ProductToSaleCampaign', 'sale_campaign_variant_percents', 'sale_campaign_percents', 'sale_campaigns',
   'email_outbox', 'verifications',
 ] as const;
 
