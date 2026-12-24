@@ -51,6 +51,23 @@ export function notifyPrParcel(transaction: Prisma.TransactionClient, order: { i
   } });
 }
 
+type ParcelFacts = { id: string; orderNumber: string; guestName: string | null; posSaleId: string | null; codCollectionAmount: Prisma.Decimal };
+
+/** Nepal Can Move handed the parcel over, brought it back to the store, or cancelled its booking. */
+export function notifyParcel(transaction: Prisma.TransactionClient, order: ParcelFacts, event: 'delivered' | 'returned' | 'cancelled') {
+  const cash = !order.posSaleId && order.codCollectionAmount.gt(0);
+  const { kind, title, body } = {
+    delivered: {
+      kind: AdminNotificationKind.parcel_delivered,
+      title: cash ? `Delivered · ${rupees(order.codCollectionAmount)} collected` : 'Delivered',
+      body: cash ? 'Nepal Can Move has the cash' : order.posSaleId ? 'The PR parcel arrived' : 'Already paid in full',
+    },
+    returned: { kind: AdminNotificationKind.parcel_returned, title: 'Parcel came back', body: 'Order cancelled, items back in stock' },
+    cancelled: { kind: AdminNotificationKind.booking_cancelled, title: 'Courier booking cancelled', body: 'Book it again or cancel the order' },
+  }[event];
+  return transaction.adminNotification.create({ data: { kind, orderId: order.id, title, body: line(order.guestName, body, order.orderNumber) } });
+}
+
 /** What an Admin has not opened yet, newest per order. */
 function visibleTo(user: { createdAt: Date }): Prisma.AdminNotificationWhereInput {
   const oldest = new Date(Date.now() - KEEP_DAYS * 24 * 60 * 60 * 1000);
@@ -68,8 +85,9 @@ export async function countUnread(user: { id: string; createdAt: Date }) {
 }
 
 /** Where the order stands now, so an alert someone else already dealt with says so. */
-function stateOf(order: { status: OrderStatus; posSaleId: string | null; payments: Array<{ status: PaymentStatus }> }) {
+function stateOf(kind: AdminNotificationKind, order: { status: OrderStatus; posSaleId: string | null; payments: Array<{ status: PaymentStatus }> }) {
   if (order.status === OrderStatus.cancelled) return 'cancelled';
+  if (kind === AdminNotificationKind.booking_cancelled && order.status === OrderStatus.packed) return 'to_book';
   if (order.status === OrderStatus.pending) return order.payments[0]?.status === PaymentStatus.pending_verification ? 'check_payment' : 'waiting_payment';
   return order.status === OrderStatus.confirmed ? 'to_pack' : 'done';
 }
@@ -90,7 +108,7 @@ export async function listNotifications(user: { id: string; createdAt: Date }) {
     unread: await countUnread(user),
     items: rows.map((row) => ({
       id: row.id, kind: row.kind, title: row.title, body: row.body, createdAt: row.createdAt,
-      orderId: row.orderId, orderNumber: row.order.orderNumber, state: stateOf(row.order), read: row.reads.length > 0,
+      orderId: row.orderId, orderNumber: row.order.orderNumber, state: stateOf(row.kind, row.order), read: row.reads.length > 0,
     })),
   };
 }

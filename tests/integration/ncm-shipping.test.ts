@@ -162,6 +162,10 @@ test('a delivered parcel closes the order and emails the customer once', async (
   assert.equal(order.shipment?.events.length, DELIVERED.length);
   assert.equal(await stockOf(variantId), 3);
   assert.equal(await prisma.emailOutbox.count(), 1);
+  const [alert, ...others] = await prisma.adminNotification.findMany({ where: { orderId: id } });
+  assert.equal(others.length, 0, 'one alert however often the parcel is checked');
+  assert.equal(alert?.kind, 'parcel_delivered');
+  assert.match(alert.title, /1,800 collected/);
 });
 
 test('a return restocks once, sends no delivery email and allows the COD refund', async () => {
@@ -175,6 +179,7 @@ test('a return restocks once, sends no delivery email and allows the COD refund'
   assert.equal(order.shipment?.carrierStatus, 'Returned to store');
   assert.equal(await stockOf(variantId), 5);
   assert.equal(await prisma.emailOutbox.count(), 0);
+  assert.deepEqual((await prisma.adminNotification.findMany({ where: { orderId: id } })).map((row) => row.kind), ['parcel_returned']);
   await refundCodOrder(id, { action: 'request' });
   assert.equal(await stockOf(variantId), 5);
   assert.equal((await stateOf(id)).refundStatus, 'pending');
@@ -188,6 +193,7 @@ test('a parcel cancelled at NCM goes back to packed and can be booked again', as
   const order = await stateOf(id);
   assert.equal(order.status, 'packed');
   assert.match(order.shipment?.bookingError ?? '', /cancelled/);
+  assert.deepEqual((await prisma.adminNotification.findMany({ where: { orderId: id } })).map((row) => row.kind), ['booking_cancelled']);
   createAnswer = () => Response.json({ orderid: 8002 });
   await bookNcmShipment(id, {});
   assert.equal((await stateOf(id)).shipment?.carrierOrderId, '8002');

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { requireAuth, requireRole } from '../shared/auth/auth.middleware.js';
 import { categoryRouter } from './categories/category.routes.js';
+import { courierCashRouter } from './courier-cash/courier-cash.routes.js';
 import { dashboardRouter } from './dashboards/dashboard.routes.js';
 import { ordersAdminRouter } from './orders/orders-admin.routes.js';
 import { posSalesLogRouter } from './pos-sales/pos-sales-log.routes.js';
@@ -31,6 +32,7 @@ adminRouter.use('/products', productRouter);
 adminRouter.use('/variants', variantRouter);
 adminRouter.use('/stock', stockRouter);
 adminRouter.use('/orders', ordersAdminRouter);
+adminRouter.use('/courier-cash', courierCashRouter);
 adminRouter.use('/pos-sales', posSalesLogRouter);
 adminRouter.use('/dashboards', dashboardRouter);
 adminRouter.use('/payment-settings', paymentSettingsRouter);

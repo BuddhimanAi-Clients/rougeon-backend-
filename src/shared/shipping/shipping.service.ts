@@ -5,6 +5,7 @@ import { AppError } from '../errors/app-error.js';
 import { createEmailOutbox } from '../email/email.service.js';
 import { webOrderDeliveredEmail } from '../email/email-templates.js';
 import { changeInventory } from '../inventory/inventory.service.js';
+import { notifyParcel, pushWaitingNotifications } from '../notifications/notification.service.js';
 import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
@@ -174,15 +175,19 @@ export async function syncNcmShipment(orderId: string) {
     const { order } = current;
     if (outcome === 'cancelled' && order.status === OrderStatus.shipped) {
       await releaseShipment(tx, orderId, { id: current.id, carrierOrderId }, 'was cancelled');
+      await notifyParcel(tx, order, 'cancelled');
     }
     if (outcome === 'returned' && order.status === OrderStatus.shipped) {
       for (const item of [...order.items].sort((a, b) => a.variantId.localeCompare(b.variantId))) {
         await changeInventory({ transaction: tx, variantId: item.variantId, changeQty: item.qty, reason: InventoryReason.restock, source: InventorySource.admin, referenceId: orderId });
       }
       await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.cancelled } });
+      await notifyParcel(tx, order, 'returned');
     }
     if (outcome === 'delivered' && (order.status === OrderStatus.shipped || order.status === OrderStatus.delivered)) {
       await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.delivered } });
+      // Only the first time: later checks of the same parcel are not news.
+      if (order.status === OrderStatus.shipped) await notifyParcel(tx, order, 'delivered');
       const recipient = order.customerProfile?.normalizedEmail ?? order.user?.email ?? order.guestEmail;
       if (recipient) {
         const email = webOrderDeliveredEmail({
@@ -209,6 +214,7 @@ export async function syncNcmShipment(orderId: string) {
       }
     }
   });
+  void pushWaitingNotifications();
 }
 
 export async function refreshNcmShipment(orderId: string) {

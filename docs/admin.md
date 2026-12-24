@@ -18,6 +18,7 @@ Flat, all siblings, same depth — consistent with how `web/` and `pos/` are str
 | `orders/` | website order management, manual payment verification, refunds |
 | `pos-sales/` | read-only view of POS sales log, offline-review resolution |
 | `dashboards/` | sales insight + low-stock alerts |
+| `courier-cash/` | cash on delivery money the courier has collected and the store is waiting for |
 | `payment-settings/` | payment QR images; exactly one active at a time |
 | `customers/` | customer directory, membership details, birthdays |
 | `membership-tiers/` | tier CRUD with version history |
@@ -61,6 +62,10 @@ DELETE /api/v1/admin/categories/:id/image  remove category photo
 ```
 
 ### Notifications
+
+An alert is made for a new order, a payment screenshot, a PR parcel, and when Nepal Can Move delivers a parcel, brings it
+back or cancels its booking. Each is written once, in the same transaction as the change, and then pushed to every device
+with alerts on.
 
 ```
 GET    /api/v1/admin/notifications              { unread, items[] }: one row per order, newest activity first
@@ -169,10 +174,26 @@ GET /api/v1/admin/dashboards/sales?range=week
 GET /api/v1/admin/dashboards/sales?range=month
 GET /api/v1/admin/dashboards/sales?date=2026-08-10
 GET /api/v1/admin/dashboards/sales?from=2026-08-01&to=2026-08-10
+```
 
+`webSales` is the full value of online orders whose payment was confirmed in the period, delivery included, without
+cancelled or returned ones. `webReceived` is what customers have paid so far (advance or full payment, plus the courier's
+cash once delivered) and `webToCollect` the rest. A delivery moves the amount on the day of the sale, not of the delivery.
+
+```
 GET /api/v1/admin/dashboards/stock-value   (units on hand × selling price; live and draft split, archived left out)
 GET /api/v1/admin/dashboards/low-stock?threshold=10 (?includeDrafts=true also lists draft products, used by the Stock page)
 ```
+
+### Courier cash
+```
+GET   /api/v1/admin/courier-cash?view=due        delivered cash on delivery orders whose cash has not reached the store (view=received: those that have), 200 at most
+GET   /api/v1/admin/courier-cash/summary         { due, onTheWay }, each { orders, amount }
+PATCH /api/v1/admin/courier-cash                 { orderIds, received } tick orders off, or take that back
+```
+"Delivered" means Nepal Can Move has the cash; it pays the store separately. An Admin ticks an order off when the money
+arrives. Only delivered orders can be ticked off. Amounts are what customers paid: NCM may keep its own charge.
+
 ### Ad visits
 
 ```txt
@@ -441,7 +462,7 @@ NCM calls `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` on status
 
 | NCM history | Order |
 |---|---|
-| `Delivered` after a delivery attempt | `delivered`, customer emailed |
+| `Delivered` after a delivery attempt | `delivered`, customer emailed, cash on delivery counted as received |
 | `Returned to Warehouse` | no change: a failed attempt, NCM tries again |
 | `Sent to Vendor` / `RETURN <branch>`, then `Delivered` | `cancelled`, stock restored, COD refund allowed |
 | `Cancelled`, in the history or on NCM's order details | back to `packed`; can be booked again or refunded |

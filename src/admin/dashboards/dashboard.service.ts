@@ -59,6 +59,9 @@ export async function sales(query: DashboardSalesQuery) {
     range: label,
     totalSales: Number(total.toFixed(2)),
     webSales: Number(aggregate.webTotal.toFixed(2)),
+    // The advance or full payment, plus what the courier collected on delivery.
+    webReceived: Number(aggregate.webTotal.minus(aggregate.webToCollect).toFixed(2)),
+    webToCollect: Number(aggregate.webToCollect.toFixed(2)),
     posSales: Number(aggregate.posTotal.toFixed(2)),
     orderCount: aggregate.webCount,
     saleCount: aggregate.posCount,

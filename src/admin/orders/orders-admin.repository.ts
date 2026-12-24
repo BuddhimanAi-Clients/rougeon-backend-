@@ -11,6 +11,7 @@ const orderDetailInclude = {
   user: { select: { id: true, name: true, email: true, phone: true } },
   shippingAddress: true,
   createdByStaff: { select: { id: true, name: true } },
+  codReceivedByStaff: { select: { id: true, name: true } },
   posSale: { select: { id: true, saleNumber: true, cashierName: true, prRecipient: true, manualDiscountReason: true } },
   items: {
     include: {

@@ -380,6 +380,8 @@ Website orders — guest or logged-in — social orders typed in by an Admin, an
 | staffNote | text, nullable | note for the team on a social order |
 | createdByStaffId | FK → User.id, nullable | Admin who typed in a social order |
 | requestId | string, nullable, unique | sent by the Admin form so a repeated request makes one order |
+| codReceivedAt | datetime, nullable | when the courier's cash reached the store; empty while the courier has it |
+| codReceivedByStaffId | FK → User.id, nullable | Admin who ticked it off |
 | createdAt | datetime | |
 
 ### order_items
@@ -544,7 +546,7 @@ Durable queue for transactional email. Each email is written here first; Redis/B
 
 ## Notifications (`admin_notifications`, `admin_notification_reads`, `push_subscriptions`, `push_keys`)
 
-- `admin_notifications`: `kind` (`order_placed`, `payment_submitted`, `pr_parcel`), the order (deleted with it), title, body, and `pushedAt` (null until handed to the push sender).
+- `admin_notifications`: `kind` (`order_placed`, `payment_submitted`, `pr_parcel`, `parcel_delivered`, `parcel_returned`, `booking_cancelled`), the order (deleted with it), title, body, and `pushedAt` (null until handed to the push sender).
 - `admin_notification_reads`: which Admin has read which notification.
 - `push_subscriptions`: one browser or installed app with alerts on; `endpoint` is unique, so a shared device belongs to whoever turned it on last. Removed when the push service says the device is gone.
 - `push_keys`: the server's own key pair, one row. Losing it silences every device until it is opened again.
