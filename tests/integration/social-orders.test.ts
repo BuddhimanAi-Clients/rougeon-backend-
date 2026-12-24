@@ -193,6 +193,26 @@ test('create and book sends the parcel with the right amount to collect', async 
   assert.equal(bookings[1]!.cod_charge, '0', 'nothing is collected for a paid order');
 });
 
+test('the Admin types what the customer paid and the courier collects the rest', async () => {
+  const total = Number((await preview()).body.data.delivery.total);
+  const part = await create({ amountReceived: '1500', bookNow: true });
+  assert.equal(part.status, 201, JSON.stringify(part.body));
+  const order = part.body.data;
+  assert.deepEqual([order.paymentMethod, Number(order.advancePaymentAmount), Number(order.codCollectionAmount), Number(order.payments[0].amount), order.paymentStatus], ['cod', 1500, total - 1500, 1500, 'paid']);
+  assert.equal(bookings[0]!.cod_charge, String(total - 1500));
+  const low = (await create({ amountReceived: '50.50' })).body.data;
+  assert.equal(Number(low.codCollectionAmount), total - 50.5, 'less than the usual advance is allowed');
+  const all = (await create({ amountReceived: String(total) })).body.data;
+  assert.deepEqual([all.paymentMethod, Number(all.advancePaymentAmount), Number(all.codCollectionAmount)], ['qr', total, 0], 'everything paid is a full payment');
+
+  const before = await stock(tee);
+  const refused = async (extra: Record<string, unknown>) => { const { status, body } = await create(extra); return [status, body.error?.code ?? body.code]; };
+  assert.deepEqual(await refused({ amountReceived: String(total + 1) }), [422, 'PAYMENT_TOO_HIGH']);
+  assert.deepEqual(await refused({ paymentMethod: 'qr', amountReceived: '100' }), [422, 'PAYMENT_INCOMPLETE']);
+  for (const amountReceived of ['0', '-5', 'abc', '1.234']) assert.equal((await create({ amountReceived })).status, 400, amountReceived);
+  assert.equal(await stock(tee), before);
+});
+
 test('when the courier is down the order stands and can be booked later', async () => {
   courierDown = true;
   const made = await create({ bookNow: true });

@@ -1,7 +1,7 @@
-import { OrderStatus, PaymentStatus, Prisma, ProductStatus } from '@prisma/client';
+import { OrderSource, OrderStatus, PaymentStatus, Prisma, ProductStatus } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
 
-type WebAggregate = { total: Prisma.Decimal; toCollect: Prisma.Decimal; count: bigint };
+type WebAggregate = { total: Prisma.Decimal; toCollect: Prisma.Decimal; social: Prisma.Decimal; count: bigint; socialCount: bigint };
 type PosAggregate = { total: Prisma.Decimal; count: bigint };
 type ProductAggregate = { productName: string; productImageUrl: string | null; units: bigint; revenue: Prisma.Decimal };
 
@@ -13,6 +13,8 @@ export async function aggregateSales(start: Date, end: Date) {
   const [webRows, posRows] = await Promise.all([
     prisma.$queryRaw<WebAggregate[]>(Prisma.sql`
       SELECT COALESCE(SUM(o."total"), 0) AS "total", COUNT(*) AS "count",
+        COALESCE(SUM(o."total") FILTER (WHERE o."source" <> ${OrderSource.website}::"OrderSource"), 0) AS "social",
+        COUNT(*) FILTER (WHERE o."source" <> ${OrderSource.website}::"OrderSource") AS "socialCount",
         COALESCE(SUM(o."codCollectionAmount") FILTER (WHERE o."paymentMethod" = 'cod'::"WebPaymentMethod" AND o."status" <> ${OrderStatus.delivered}::"OrderStatus"), 0) AS "toCollect"
       FROM "orders" o
       WHERE o."status" <> ${OrderStatus.cancelled}::"OrderStatus"
@@ -33,6 +35,8 @@ export async function aggregateSales(start: Date, end: Date) {
   return {
     webTotal: webRows[0]?.total ?? new Prisma.Decimal(0),
     webToCollect: webRows[0]?.toCollect ?? new Prisma.Decimal(0),
+    webSocial: webRows[0]?.social ?? new Prisma.Decimal(0),
+    webSocialCount: Number(webRows[0]?.socialCount ?? 0n),
     webCount: Number(webRows[0]?.count ?? 0n),
     posTotal: posRows[0]?.total ?? new Prisma.Decimal(0),
     posCount: Number(posRows[0]?.count ?? 0n),

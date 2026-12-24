@@ -45,7 +45,7 @@ turned alerts on.
 
 #### Orders taken in chat or by phone
 1. The Admin agrees the order with the customer, fills in Orders → New social order, and can copy a message with the amount to pay.
-2. The customer pays the advance (cash on delivery) or everything (full payment). The Admin checks the money arrived and ticks it.
+2. The customer pays the advance (cash on delivery) or everything (full payment). The Admin checks the money arrived and types the amount; what is left is worked out and is what the courier collects.
 3. The order is created as `confirmed` and stock is deducted at once. From there it follows the website flow: pack, book Nepal Can Move, track.
 
 ### 1.4 Dashboard & insights

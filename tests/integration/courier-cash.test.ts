@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 import { after, before, beforeEach, mock, test } from 'node:test';
 import { ProductStatus, UserRole } from '@prisma/client';
@@ -101,6 +102,26 @@ test('a cash on delivery sale shows in full, and its cash arrives with the deliv
   now = await sales();
   assert.deepEqual([now.webSales, now.webReceived, now.webToCollect], [1050, 1050, 0]);
   assert.deepEqual((await api('/admin/courier-cash/summary')).body, { due: { orders: 1, amount: 855 }, onTheWay: { orders: 0, amount: 0 } });
+});
+
+test('a social order counts today with what was typed, and the courier completes it', async () => {
+  const owner = await prisma.user.findFirstOrThrow({ where: { role: UserRole.admin } });
+  const qr = await prisma.paymentQrConfiguration.create({ data: { objectKey: 'qr/cash.png', publicUrl: 'https://cdn.example.com/qr.png', detectedMimeType: 'image/png', byteSize: 10, providerName: 'Bank', accountName: 'ROGUEON', accountIdentifier: '1', instructions: 'Pay.', isActive: true, activatedAt: new Date(), codMerchandiseAdvancePercent: 10, uploadedById: owner.id } });
+  const order = { items: [{ variantId, qty: 1 }], paymentMethod: 'cod', branch: 'ITAHARI' };
+  const total = Number((await api('/admin/orders/preview', { method: 'POST', body: order })).body.data.delivery.total);
+  history = ['Pickup Order Created'];
+  const made = await api('/admin/orders', { method: 'POST', body: { ...order, requestId: randomUUID(), source: 'instagram', customer: { name: 'Sita Rai', phone: '9812345678', address: 'Main Road' }, paymentReceived: true, amountReceived: '300', expectedTotal: String(total), bookNow: true } });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  await paidOrder();
+  let now = await sales();
+  assert.deepEqual([now.webSales, now.socialSales, now.socialOrderCount, now.orderCount, now.webReceived], [total + 1050, total, 1, 2, 300 + 195]);
+  history = DELIVERED;
+  await refreshNcmShipment(made.body.data.id);
+  now = await sales();
+  assert.deepEqual([now.webReceived, now.webToCollect], [total + 195, 855]);
+  assert.equal((await api('/admin/courier-cash/summary')).body.due.amount, total - 300);
+  await prisma.order.deleteMany();
+  await prisma.paymentQrConfiguration.delete({ where: { id: qr.id } });
 });
 
 test('a returned parcel is no longer a sale and no cash is expected', async () => {

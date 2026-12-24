@@ -62,6 +62,9 @@ export async function sales(query: DashboardSalesQuery) {
     // The advance or full payment, plus what the courier collected on delivery.
     webReceived: Number(aggregate.webTotal.minus(aggregate.webToCollect).toFixed(2)),
     webToCollect: Number(aggregate.webToCollect.toFixed(2)),
+    // The part of webSales agreed in chat or by phone.
+    socialSales: Number(aggregate.webSocial.toFixed(2)),
+    socialOrderCount: aggregate.webSocialCount,
     posSales: Number(aggregate.posTotal.toFixed(2)),
     orderCount: aggregate.webCount,
     saleCount: aggregate.posCount,

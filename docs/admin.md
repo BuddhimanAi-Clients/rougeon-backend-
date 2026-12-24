@@ -149,9 +149,12 @@ booked, tracked and reported like a website order.
 
 - Body: `requestId` (UUID; the same id never makes a second order), `source`, `sourceHandle?`, `items[{ variantId, qty }]`,
   `customer { name, phone, address, email? }`, `branch`, `deliveryType`, `paymentMethod` (`cod` or `qr`),
-  `paymentReceived: true`, `staffNote?`, `expectedTotal`, `bookNow`.
+  `paymentReceived: true`, `amountReceived?`, `staffNote?`, `expectedTotal`, `bookNow`.
 - Prices, running offers, delivery fee and the cash on delivery advance are the website's (`splitPayment` in `src/shared/orders/`).
   `409 PRICES_CHANGED` when the total differs from `expectedTotal`. No membership discount or accrual, like a guest order.
+- `amountReceived` is what the customer really paid; the courier collects the rest. Any amount above 0 is accepted for cash on
+  delivery, also below the usual advance. The whole total makes it a full payment. `422 PAYMENT_TOO_HIGH` above the total,
+  `422 PAYMENT_INCOMPLETE` for a full payment that is short. Left out, it is the website's amount.
 - The Admin confirms the money arrived, so the order starts as `confirmed` and stock leaves in the same transaction.
   An email address gets the normal confirmation email.
 - `bookNow` marks it packed and books Nepal Can Move (500 g). If that fails the order stands and the answer carries `bookingError`;
@@ -178,7 +181,7 @@ GET /api/v1/admin/dashboards/sales?from=2026-08-01&to=2026-08-10
 
 `webSales` is the full value of online orders whose payment was confirmed in the period, delivery included, without
 cancelled or returned ones. `webReceived` is what customers have paid so far (advance or full payment, plus the courier's
-cash once delivered) and `webToCollect` the rest. A delivery moves the amount on the day of the sale, not of the delivery.
+cash once delivered) and `webToCollect` the rest. `socialSales` and `socialOrderCount` are the part of `webSales` that came from social orders. A delivery moves the amount on the day of the sale, not of the delivery.
 
 ```
 GET /api/v1/admin/dashboards/stock-value   (units on hand × selling price; live and draft split, archived left out)

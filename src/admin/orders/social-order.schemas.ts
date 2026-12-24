@@ -30,6 +30,8 @@ export const socialOrderBodySchema = z.object({
   paymentMethod,
   // The Admin has seen the money arrive; the order starts as confirmed.
   paymentReceived: z.literal(true, 'Confirm that the payment was received'),
+  // What the customer really paid. Left out: exactly what the website would ask.
+  amountReceived: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/, 'Enter the amount the customer paid').refine((value) => Number(value) > 0, 'Enter the amount the customer paid').optional(),
   staffNote: z.string().trim().max(1_000).optional().transform((value) => value || undefined),
   // The total the Admin told the customer. The order stops if it changed.
   expectedTotal: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/),

@@ -3,7 +3,7 @@ import { OrderPaymentStatus, OrderStatus, PaymentStatus, Prisma, ProductStatus, 
 import { logger } from '../../configs/logger.config.js';
 import { normalizeNepalPhone } from '../../shared/customers/customer.service.js';
 import { AppError } from '../../shared/errors/app-error.js';
-import { splitPayment } from '../../shared/orders/payment-split.js';
+import { splitPayment, splitReceived } from '../../shared/orders/payment-split.js';
 import { priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
 import { quoteDelivery } from '../../shared/shipping/rates.service.js';
@@ -80,8 +80,9 @@ async function saveOrder(adminId: string, input: SocialOrderBody) {
     const { lines, problems, subtotal } = await priceItems(transaction, input.items);
     if (problems.length) throw new AppError(409, 'INSUFFICIENT_STOCK', problems.map((problem) => problem.message).join('. '));
     const { qrConfigurationId, advancePercent } = await paymentSettings(transaction, input.paymentMethod);
-    const split = splitPayment({ paymentMethod: input.paymentMethod, merchandise: subtotal, shippingFee: quote.total, advancePercent });
-    if (!split.total.equals(input.expectedTotal)) throw new AppError(409, 'PRICES_CHANGED', 'The price or delivery fee just changed. Check the new total with the customer and try again.');
+    const asked = splitPayment({ paymentMethod: input.paymentMethod, merchandise: subtotal, shippingFee: quote.total, advancePercent });
+    if (!asked.total.equals(input.expectedTotal)) throw new AppError(409, 'PRICES_CHANGED', 'The price or delivery fee just changed. Check the new total with the customer and try again.');
+    const split = input.amountReceived ? splitReceived(asked, input.paymentMethod, new Prisma.Decimal(input.amountReceived)) : { ...asked, paymentMethod: input.paymentMethod };
     const { id } = await orderRepository.createOrder(transaction, {
       orderNumber: createOrderNumber(),
       requestId: input.requestId,
@@ -91,7 +92,7 @@ async function saveOrder(adminId: string, input: SocialOrderBody) {
       createdByStaffId: adminId,
       status: OrderStatus.pending,
       paymentStatus: OrderPaymentStatus.unpaid,
-      paymentMethod: input.paymentMethod === 'cod' ? WebPaymentMethod.cod : WebPaymentMethod.qr,
+      paymentMethod: split.paymentMethod === 'cod' ? WebPaymentMethod.cod : WebPaymentMethod.qr,
       subtotal,
       shippingFee: quote.total,
       shippingDeliveryFee: quote.deliveryFee,
