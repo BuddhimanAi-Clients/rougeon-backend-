@@ -43,7 +43,7 @@ async function visit(body: object = {}, agent?: string) {
   return id;
 }
 const event = async (id: string, body: object) => (await api(`/visits/${id}/events`, { method: 'POST', body })).status;
-const report = async (from = today(), to = today()) => (await api(`/admin/visits?from=${from}&to=${to}`, { cookie: ownerCookie })).body.data;
+const report = async (from = today(), to = today(), audience = '') => (await api(`/admin/visits?from=${from}&to=${to}${audience && `&audience=${audience}`}`, { cookie: ownerCookie })).body.data;
 
 async function buy(qty = 2) {
   const added = await api('/cart/items', { method: 'POST', body: { variantId: teeVariant, qty } });
@@ -126,6 +126,28 @@ test('other visitors are counted but kept out of the ad figures', async () => {
   assert.deepEqual(data.visits, { total: 3, ad: 1 }, 'coming back within a week of the ad still counts for it');
   assert.equal(data.ad.productViews, 0);
   assert.deepEqual(data.sources.map((row: { source: string; visits: number }) => [row.source, row.visits]).sort(), [['direct', 2], ['instagram', 1]]);
+});
+
+test('Instagram message visits have their own figures, apart from the ads', async () => {
+  const dm = await visit({ path: '/sale', utmSource: 'instagram', utmMedium: 'dm', utmCampaign: 'dm-winback-sale' });
+  await event(dm, { type: 'product_view', productId: teeId });
+  await event(dm, { type: 'add_to_cart', productId: teeId });
+  await event(dm, { type: 'checkout' });
+  await event(dm, { type: 'order', orderId: await buy(2) });
+  await visit({ path: '/new', utmSource: 'instagram', utmMedium: 'dm', utmCampaign: 'dm-winback' });
+  const ad = await visit(AD);
+  await event(ad, { type: 'product_view', productId: capId });
+  await visit();
+
+  const messages = await report(today(), today(), 'dm');
+  assert.deepEqual(messages.visits, { total: 4, ad: 2 }, 'a visit without a campaign is still counted in the total');
+  assert.deepEqual(messages.ad, { productViews: 1, addToBag: 1, checkout: 1, orders: 1, orderValue: 2500, paidOrders: 0, paidValue: 0 });
+  assert.deepEqual(messages.products.map((row: { name: string }) => row.name), ['Logo Tee']);
+  assert.equal(messages.orders.length, 1);
+
+  const ads = await report();
+  assert.deepEqual([ads.visits, ads.ad.productViews, ads.ad.orders], [{ total: 4, ad: 1 }, 1, 0]);
+  assert.equal((await api(`/admin/visits?from=${today()}&to=${today()}&audience=all`, { cookie: ownerCookie })).status, 400);
 });
 
 test('days follow Nepal time and quiet days show as zero', async () => {

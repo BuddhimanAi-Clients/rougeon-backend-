@@ -1,27 +1,33 @@
-import { OrderStatus, PaymentStatus, SiteVisitEventType } from '@prisma/client';
+import { OrderStatus, PaymentStatus, Prisma, type SiteVisitEventType } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
 import { envVariables } from '../../configs/env.config.js';
+import type { Audience } from './visit.schemas.js';
 
 type Period = { start: Date; end: Date };
+/** Campaigns of the links we send in Instagram messages start with this (the Website's `CAMPAIGN_LINKS`). */
+const DM_CAMPAIGN = 'dm-';
+/** The same people, for raw SQL on `site_visits` v and for Prisma. */
+const isAudience = (audience: Audience) => audience === 'dm' ? Prisma.sql`COALESCE(v."campaign" LIKE ${`${DM_CAMPAIGN}%`}, false)` : Prisma.sql`v."fromAd"`;
+const audienceVisit = (audience: Audience) => audience === 'dm' ? { campaign: { startsWith: DM_CAMPAIGN } } : { fromAd: true };
 const inside = ({ start, end }: Period) => ({ gte: start, lt: end });
 
-export const visitsPerDay = ({ start, end }: Period) => prisma.$queryRaw<Array<{ day: string; ad: number; other: number }>>`
-  SELECT to_char("createdAt" AT TIME ZONE 'UTC' AT TIME ZONE ${envVariables.BUSINESS_TIMEZONE}, 'YYYY-MM-DD') AS day,
-         count(*) FILTER (WHERE "fromAd")::int AS ad,
-         count(*) FILTER (WHERE NOT "fromAd")::int AS other
-  FROM "site_visits" WHERE "createdAt" >= ${start} AND "createdAt" < ${end}
+export const visitsPerDay = ({ start, end }: Period, audience: Audience) => prisma.$queryRaw<Array<{ day: string; ad: number; other: number }>>`
+  SELECT to_char(v."createdAt" AT TIME ZONE 'UTC' AT TIME ZONE ${envVariables.BUSINESS_TIMEZONE}, 'YYYY-MM-DD') AS day,
+         count(*) FILTER (WHERE ${isAudience(audience)})::int AS ad,
+         count(*) FILTER (WHERE NOT ${isAudience(audience)})::int AS other
+  FROM "site_visits" v WHERE v."createdAt" >= ${start} AND v."createdAt" < ${end}
   GROUP BY 1 ORDER BY 1`;
 
 export const visitsBySource = (period: Period) => prisma.siteVisit.groupBy({ by: ['source'], where: { createdAt: inside(period) }, _count: true });
 
-/** How many ad visits got as far as each step. */
-export const adSteps = ({ start, end }: Period) => prisma.$queryRaw<Array<{ type: SiteVisitEventType; visits: number }>>`
+/** How many of the audience's visits got as far as each step. */
+export const audienceSteps = ({ start, end }: Period, audience: Audience) => prisma.$queryRaw<Array<{ type: SiteVisitEventType; visits: number }>>`
   SELECT e."type", count(DISTINCT e."visitId")::int AS visits
   FROM "site_visit_events" e JOIN "site_visits" v ON v."id" = e."visitId"
-  WHERE v."fromAd" AND v."createdAt" >= ${start} AND v."createdAt" < ${end}
+  WHERE ${isAudience(audience)} AND v."createdAt" >= ${start} AND v."createdAt" < ${end}
   GROUP BY 1`;
 
-export const adProducts = ({ start, end }: Period) => prisma.$queryRaw<Array<{ productId: string; name: string; category: string; views: number; bags: number }>>`
+export const audienceProducts = ({ start, end }: Period, audience: Audience) => prisma.$queryRaw<Array<{ productId: string; name: string; category: string; views: number; bags: number }>>`
   SELECT p."id" AS "productId", p."name", c."name" AS category,
          count(*) FILTER (WHERE e."type" = 'product_view')::int AS views,
          count(*) FILTER (WHERE e."type" = 'add_to_cart')::int AS bags
@@ -29,11 +35,11 @@ export const adProducts = ({ start, end }: Period) => prisma.$queryRaw<Array<{ p
   JOIN "site_visits" v ON v."id" = e."visitId"
   JOIN "products" p ON p."id" = e."productId"
   JOIN "categories" c ON c."id" = p."categoryId"
-  WHERE v."fromAd" AND v."createdAt" >= ${start} AND v."createdAt" < ${end}
+  WHERE ${isAudience(audience)} AND v."createdAt" >= ${start} AND v."createdAt" < ${end}
   GROUP BY 1, 2, 3 ORDER BY views DESC, bags DESC, p."name" LIMIT 20`;
 
-export const adOrders = (period: Period) => prisma.order.findMany({
-  where: { status: { not: OrderStatus.cancelled }, visitEvent: { visit: { fromAd: true, createdAt: inside(period) } } },
+export const audienceOrders = (period: Period, audience: Audience) => prisma.order.findMany({
+  where: { status: { not: OrderStatus.cancelled }, visitEvent: { visit: { ...audienceVisit(audience), createdAt: inside(period) } } },
   select: {
     id: true, orderNumber: true, createdAt: true, subtotal: true, merchandiseDiscount: true,
     items: { select: { productName: true, qty: true, variant: { select: { productId: true } } } },

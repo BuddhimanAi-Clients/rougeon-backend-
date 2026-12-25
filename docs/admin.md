@@ -201,9 +201,12 @@ arrives. Only delivered orders can be ticked off. Amounts are what customers pai
 
 ```txt
 GET /api/v1/admin/visits?from=2026-12-15&to=2026-12-21   figures for the Ad visits page
+GET /api/v1/admin/visits?from=…&to=…&audience=dm            the same for the Instagram DMs page
 ```
 
 Same dates and limits as Reports. Returns visits per Nepal day (ads / everyone else), sources, how many ad visits viewed a product, added to bag, reached checkout and ordered, the products they viewed, and their orders. Orders belong to the day of the **visit**; cancelled orders are left out; values are goods after discount, without delivery. Code: `src/admin/visits/`.
+
+`audience` is `ads` (default) or `dm`: visits whose campaign starts with `dm-`, which the Website gives to the links in our Instagram messages (`/sale`, `/new`). The chosen audience's figures are always under `ad`. A message visit is followed for that visit only, not for 7 days like an ad.
 
 ### Reports
 ```

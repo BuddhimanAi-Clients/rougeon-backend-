@@ -1,16 +1,19 @@
-import type { ReportQuery } from '../reports/report.schemas.js';
 import { addDays, isoDays, periodBounds } from '../reports/report.data.js';
 import * as visitRepository from './visit.repository.js';
+import type { VisitReportQuery } from './visit.schemas.js';
 
-/** What visits did in a period, with the ones that came from a Meta ad followed to their orders. */
-export async function visitReport({ from, to }: ReportQuery) {
+/**
+ * What visits did in a period, with one audience followed to its orders. The
+ * audience's figures are under `ad` for both, so one page can show either.
+ */
+export async function visitReport({ from, to, audience }: VisitReportQuery) {
   const period = periodBounds(from, to);
   const [days, sources, steps, products, orders, firstVisit] = await Promise.all([
-    visitRepository.visitsPerDay(period),
+    visitRepository.visitsPerDay(period, audience),
     visitRepository.visitsBySource(period),
-    visitRepository.adSteps(period),
-    visitRepository.adProducts(period),
-    visitRepository.adOrders(period),
+    visitRepository.audienceSteps(period, audience),
+    visitRepository.audienceProducts(period, audience),
+    visitRepository.audienceOrders(period, audience),
     visitRepository.firstVisit(),
   ]);
   const byDay = new Map(days.map((day) => [day.day, day]));
