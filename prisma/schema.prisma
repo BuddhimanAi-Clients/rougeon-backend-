@@ -694,6 +694,8 @@ model Shipment {
   carrierStatus      String?
   carrierStatusAt    DateTime?
   bookingError       String?               @db.Text
+  /// Booked by hand in the NCM portal, then linked here by its NCM order ID. Tracked like any other booking.
+  linkedByHand       Boolean               @default(false)
   createdAt          DateTime              @default(now())
   updatedAt          DateTime              @updatedAt
   order              Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)

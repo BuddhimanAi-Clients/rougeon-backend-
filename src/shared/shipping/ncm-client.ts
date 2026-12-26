@@ -121,6 +121,23 @@ export async function fetchOrderCancelled(carrierOrderId: string): Promise<boole
   return orderCancelled(await response.json());
 }
 
+export type NcmOrderDetails = { codCharge: string | null; deliveryCharge: string | null; status: string | null };
+
+/** An order as NCM's portal shows it, or null when NCM has no order with this ID. */
+export async function fetchOrderDetails(carrierOrderId: string): Promise<NcmOrderDetails | null> {
+  const response = await request(`/api/v1/order?id=${encodeURIComponent(carrierOrderId)}`, { timeoutMs: STATUS_TIMEOUT_MS });
+  if (response.status === 404 || response.status === 400) return null;
+  if (!response.ok) throw new Error(`NCM responded ${response.status}`);
+  const payload: unknown = await response.json().catch(() => null);
+  const order: unknown = Array.isArray(payload) ? payload[0] : payload;
+  if (!order || typeof order !== 'object') return null;
+  const record = order as Record<string, unknown>;
+  // NCM answers an unknown ID with a message instead of an order.
+  if (record.orderid === undefined && record.last_delivery_status === undefined && record.cod_charge === undefined) return null;
+  const money = (value: unknown) => (typeof value === 'string' || typeof value === 'number') && /^\d+(\.\d+)?$/.test(String(value).trim()) ? String(value).trim() : null;
+  return { codCharge: money(record.cod_charge), deliveryCharge: money(record.delivery_charge), status: typeof record.last_delivery_status === 'string' && record.last_delivery_status.trim() ? record.last_delivery_status.trim() : null };
+}
+
 /**
  * Reads where a parcel ended up from its full history (oldest first).
  *

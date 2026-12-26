@@ -6,7 +6,7 @@ import { createEmailOutbox } from '../email/email.service.js';
 import { webOrderDeliveredEmail } from '../email/email-templates.js';
 import { changeInventory } from '../inventory/inventory.service.js';
 import { notifyParcel, pushWaitingNotifications } from '../notifications/notification.service.js';
-import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
+import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchOrderDetails, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
 
@@ -97,6 +97,70 @@ export async function bookNcmShipment(orderId: string, input: BookingInput) {
     await repository.failShipment(shipment.id, message).catch(() => undefined);
     throw new AppError(500, 'NCM_BOOKING_NOT_SAVED', message);
   }
+}
+
+/**
+ * Links a parcel that staff booked by hand in the NCM portal. NCM is asked
+ * first, so a mistyped ID is caught; after that the parcel is tracked like
+ * one booked from here (status, delivery, courier cash, alerts).
+ */
+export async function linkNcmShipment(orderId: string, carrierOrderId: string) {
+  if (!ncmConfigured()) throw new AppError(503, 'NCM_NOT_CONFIGURED', 'Nepal Can Move is not configured yet');
+  const owner = await repository.findByCarrierOrderId(carrierOrderId);
+  if (owner && owner.orderId !== orderId) {
+    const other = await repository.orderNumber(owner.orderId);
+    throw new AppError(409, 'NCM_ORDER_ALREADY_LINKED', `NCM order ${carrierOrderId} already belongs to ${other ?? 'another order'}. Check the number in the NCM portal.`);
+  }
+  let details: Awaited<ReturnType<typeof fetchOrderDetails>>;
+  try {
+    details = await fetchOrderDetails(carrierOrderId);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.warn('NCM order lookup failed', { orderId, carrierOrderId, error: errorText(error) });
+    throw new AppError(502, 'NCM_STATUS_UNAVAILABLE', 'Nepal Can Move did not answer. Please try again in a moment.');
+  }
+  if (!details) throw new AppError(422, 'NCM_ORDER_NOT_FOUND', `Nepal Can Move has no order ${carrierOrderId}. Copy the order ID from the NCM portal and try again.`);
+
+  const linked = await repository.runTransaction(async (tx) => {
+    if ((await repository.lockOrder(tx, orderId)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    const current = await repository.orderForBooking(tx, orderId);
+    if (!current) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    if (current.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
+    if (bookingInProgress(current.shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is already in progress');
+    // The parcel may have left before anyone marked it packed.
+    const statuses: OrderStatus[] = [OrderStatus.confirmed, OrderStatus.packed, OrderStatus.shipped];
+    if (!statuses.includes(current.status)) throw new AppError(409, 'ORDER_NOT_READY', current.status === OrderStatus.pending ? 'Confirm the payment before linking a courier booking' : 'This order can no longer be sent');
+    // The cash NCM will really collect is what staff typed in the portal.
+    const expected = current.posSaleId ? new Prisma.Decimal(0) : current.paymentMethod === 'cod' ? current.codCollectionAmount : new Prisma.Decimal(0);
+    const collection = details.codCharge === null ? expected : new Prisma.Decimal(details.codCharge);
+    const data = {
+      pickupBranch: current.shipment?.pickupBranch ?? defaultPickupBranch(),
+      destinationBranch: current.shipment?.destinationBranch ?? current.shippingBranch ?? 'Unknown',
+      deliveryType: current.shipment?.deliveryType ?? current.shippingDeliveryType ?? 'Door2Door',
+      collectionAmount: collection,
+      carrierCharge: details.deliveryCharge === null ? null : new Prisma.Decimal(details.deliveryCharge),
+      carrierStatus: details.status,
+      carrierStatusAt: details.status ? new Date() : null,
+      bookingStatus: ShipmentBookingStatus.booked,
+      bookingError: null,
+      carrierOrderId,
+      linkedByHand: true,
+    };
+    const shipment = await tx.shipment.upsert({ where: { orderId }, create: { ...data, orderId }, update: data });
+    await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.shipped } });
+    return { shipment, expected, collection };
+  });
+
+  // Pull NCM's history now, so a parcel already delivered settles at once.
+  try {
+    await syncNcmShipment(orderId);
+  } catch (error) {
+    logger.warn('NCM status check after linking failed', { orderId, carrierOrderId, error: errorText(error) });
+  }
+  const shipment = await repository.findByOrderId(orderId);
+  const warning = linked.collection.equals(linked.expected) ? null
+    : `NCM will collect Rs ${rupees(linked.collection)} but this order expects Rs ${rupees(linked.expected)}. Fix the COD amount in the NCM portal if that is wrong.`;
+  return { shipment, warning };
 }
 
 /** The status history still counts when this extra check fails. */
@@ -236,7 +300,7 @@ function text(value: unknown) {
  * Records an NCM webhook and returns the orders it concerns. It never settles
  * an order by itself: "Delivered" is sent for returns too, so the caller
  * follows up with syncNcmShipment. Parcels booked by hand in the NCM portal
- * are unknown here and ignored.
+ * are ignored until an Admin links them to their order (linkNcmShipment).
  */
 export async function recordNcmWebhook(body: unknown): Promise<string[]> {
   const input: WebhookInput = body && typeof body === 'object' ? body : {};

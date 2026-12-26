@@ -11,6 +11,8 @@ const booking = z.object({ pickupBranch: z.string().trim().min(1).max(120).optio
 shippingRouter.get('/shipping/branches', controller.branches);
 shippingRouter.get('/shipping/quote', validateRequest({ query: z.object({ branch: z.string().trim().min(1).max(120) }) }), controller.quote);
 shippingRouter.post('/admin/orders/:id/shipment/ncm', requireAuth, requireRole(['admin']), validateRequest({ params: z.object({ id: z.string().min(1).max(128) }), body: booking }), controller.book);
+// A parcel booked by hand in the NCM portal: NCM order IDs are numbers.
+shippingRouter.post('/admin/orders/:id/shipment/ncm/link', requireAuth, requireRole(['admin']), validateRequest({ params: z.object({ id: z.string().min(1).max(128) }), body: z.object({ carrierOrderId: z.string().trim().regex(/^\d{1,15}$/, 'Enter the NCM order ID: numbers only') }) }), controller.link);
 shippingRouter.post('/admin/orders/:id/shipment/ncm/sync', requireAuth, requireRole(['admin']), validateRequest({ params: z.object({ id: z.string().min(1).max(128) }) }), controller.sync);
 shippingRouter.post('/admin/orders/:id/shipment/ncm/release', requireAuth, requireRole(['admin']), validateRequest({ params: z.object({ id: z.string().min(1).max(128) }) }), controller.release);
 shippingRouter.post('/integrations/ncm/webhook/:secret', (req, _res, next) => { if (!webhookSecretMatches(typeof req.params.secret === 'string' ? req.params.secret : undefined, envVariables.NCM_WEBHOOK_SECRET)) return next(new AppError(401, 'INVALID_NCM_WEBHOOK', 'Invalid webhook endpoint')); next(); }, controller.webhook);

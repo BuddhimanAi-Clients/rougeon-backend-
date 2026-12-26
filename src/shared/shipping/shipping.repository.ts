@@ -13,7 +13,7 @@ export function orderForBooking(tx: Prisma.TransactionClient, id: string) {
 
 /** An order keeps one shipment row, so a retry reuses the failed one. */
 export function savePendingShipment(tx: Prisma.TransactionClient, orderId: string, data: Omit<Prisma.ShipmentUncheckedCreateInput, 'orderId'>) {
-  const pending = { ...data, bookingStatus: ShipmentBookingStatus.pending, bookingError: null, carrierOrderId: null, carrierStatus: null, carrierStatusAt: null };
+  const pending = { ...data, bookingStatus: ShipmentBookingStatus.pending, bookingError: null, carrierOrderId: null, carrierStatus: null, carrierStatusAt: null, linkedByHand: false };
   return tx.shipment.upsert({ where: { orderId }, create: { ...pending, orderId }, update: pending });
 }
 
@@ -27,6 +27,10 @@ export function completeBooking(tx: Prisma.TransactionClient, id: string, carrie
 
 export function findByCarrierOrderId(carrierOrderId: string) {
   return prisma.shipment.findUnique({ where: { carrierOrderId }, select: { id: true, orderId: true } });
+}
+
+export async function orderNumber(orderId: string) {
+  return (await prisma.order.findUnique({ where: { id: orderId }, select: { orderNumber: true } }))?.orderNumber ?? null;
 }
 
 export function findByOrderId(orderId: string) {

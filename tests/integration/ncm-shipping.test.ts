@@ -5,7 +5,7 @@ import { OrderPaymentStatus, OrderStatus, ProductStatus, WebPaymentMethod } from
 import { app } from '../../src/app.js';
 import { prisma } from '../../src/configs/database.config.js';
 import { refundCodOrder } from '../../src/admin/orders/orders-admin.service.js';
-import { bookNcmShipment, refreshNcmShipment, releaseNcmShipment, syncShipmentsInTransit } from '../../src/shared/shipping/shipping.service.js';
+import { bookNcmShipment, linkNcmShipment, refreshNcmShipment, releaseNcmShipment, syncShipmentsInTransit } from '../../src/shared/shipping/shipping.service.js';
 
 const SECRET = process.env.NCM_WEBHOOK_SECRET!;
 const realFetch = globalThis.fetch;
@@ -254,4 +254,72 @@ test('a webhook settles the order through NCM history', async () => {
   assert.equal((await webhook({ order_id: String(7000 + sequence), status: 'Delivered', event: 'delivery_completed' })).status, 204);
   for (let attempt = 0; attempt < 50 && (await stateOf(id)).status !== 'delivered'; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal((await stateOf(id)).status, 'delivered');
+});
+
+const portalOrder = (cod = '1800.00') => () => Response.json({ orderid: 29675532, cod_charge: cod, delivery_charge: '185.00', last_delivery_status: 'Pickup Order Created', payment_status: 'Pending' });
+
+test('a parcel booked by hand in the NCM portal is linked and tracked, without booking a second one', async () => {
+  const { id } = await packedOrder();
+  details = portalOrder();
+  const { shipment, warning } = await linkNcmShipment(id, '29675532');
+  assert.equal(warning, null);
+  assert.equal(bookings.length, 0);
+  const order = await stateOf(id);
+  assert.equal(order.status, 'shipped');
+  assert.deepEqual([order.shipment?.bookingStatus, order.shipment?.carrierOrderId, order.shipment?.linkedByHand, order.shipment?.collectionAmount.toFixed(0), order.shipment?.carrierCharge?.toFixed(0)], ['booked', '29675532', true, '1800', '185']);
+  assert.equal(shipment?.carrierStatus, 'Pickup Order Created');
+  await assert.rejects(linkNcmShipment(id, '29675532'), { code: 'SHIPMENT_ALREADY_BOOKED' });
+  await assert.rejects(bookNcmShipment(id, {}), { code: 'SHIPMENT_ALREADY_BOOKED' });
+
+  history = DELIVERED;
+  await syncShipmentsInTransit();
+  assert.equal((await stateOf(id)).status, 'delivered');
+});
+
+test('an order not yet marked packed can be linked, and one NCM already delivered settles at once', async () => {
+  const { id } = await packedOrder();
+  await prisma.order.update({ where: { id }, data: { status: OrderStatus.confirmed } });
+  details = portalOrder();
+  history = DELIVERED;
+  await linkNcmShipment(id, '29675533');
+  assert.equal((await stateOf(id)).status, 'delivered');
+});
+
+test('a mistyped or reused NCM order ID is refused and changes nothing', async () => {
+  const first = await packedOrder();
+  details = () => Response.json({ detail: 'Not found.' }, { status: 404 });
+  await assert.rejects(linkNcmShipment(first.id, '123'), { code: 'NCM_ORDER_NOT_FOUND' });
+  details = () => Response.json({ Error: 'Order not found' });
+  await assert.rejects(linkNcmShipment(first.id, '124'), { code: 'NCM_ORDER_NOT_FOUND' });
+  let order = await stateOf(first.id);
+  assert.deepEqual([order.status, order.shipment], ['packed', null]);
+
+  details = portalOrder();
+  await linkNcmShipment(first.id, '29675534');
+  const second = await packedOrder();
+  await assert.rejects(linkNcmShipment(second.id, '29675534'), { code: 'NCM_ORDER_ALREADY_LINKED', message: /WEB-NCM-/ });
+  order = await stateOf(second.id);
+  assert.equal(order.status, 'packed');
+
+  await prisma.order.update({ where: { id: second.id }, data: { status: OrderStatus.pending } });
+  await assert.rejects(linkNcmShipment(second.id, '29675535'), { code: 'ORDER_NOT_READY' });
+});
+
+test('linking warns when NCM collects a different amount, and keeps what NCM will really collect', async () => {
+  const { id } = await packedOrder();
+  details = portalOrder('1500.00');
+  const { warning } = await linkNcmShipment(id, '29675536');
+  assert.match(warning ?? '', /Rs 1500 .*Rs 1800/);
+  assert.equal((await stateOf(id)).shipment?.collectionAmount.toFixed(0), '1500');
+});
+
+test('a linked booking removed by an Admin can be booked from here again', async () => {
+  const { id } = await packedOrder();
+  details = portalOrder();
+  await linkNcmShipment(id, '29675537');
+  await releaseNcmShipment(id);
+  assert.equal((await stateOf(id)).status, 'packed');
+  await bookNcmShipment(id, {});
+  const order = await stateOf(id);
+  assert.deepEqual([order.shipment?.bookingStatus, order.shipment?.linkedByHand, bookings.length], ['booked', false, 1]);
 });

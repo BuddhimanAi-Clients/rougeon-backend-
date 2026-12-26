@@ -140,6 +140,7 @@ GET   /api/v1/admin/orders/:id/payments/:paymentId/proof     stream the private 
 PATCH /api/v1/admin/orders/:id/refund                         { action: request | complete, reason?, reference? }
 POST  /api/v1/admin/orders/:id/shipment/ncm                   book the parcel with Nepal Can Move (see below)
 POST  /api/v1/admin/orders/:id/shipment/ncm/sync              refresh its courier status
+POST  /api/v1/admin/orders/:id/shipment/ncm/link              { carrierOrderId } a parcel booked by hand in the NCM portal (see below)
 ```
 
 #### Social orders
@@ -466,7 +467,17 @@ Body (all optional): `pickupBranch`, `destinationBranch`, `deliveryType` (`Door2
 ```
 POST /api/v1/admin/orders/:id/shipment/ncm/sync        read the parcel's status from NCM now
 POST /api/v1/admin/orders/:id/shipment/ncm/release     the parcel was cancelled at NCM: back to packed
+POST /api/v1/admin/orders/:id/shipment/ncm/link        { carrierOrderId } the parcel was booked by hand in the NCM portal
 ```
+
+**Booked by hand in the NCM portal.** `link` takes the NCM order ID (numbers only) of a parcel staff booked in the
+portal instead of here. The backend reads that order from NCM first (`GET /api/v1/order`), so a mistyped ID is refused
+with `422 NCM_ORDER_NOT_FOUND`, and an ID already on another order with `409 NCM_ORDER_ALREADY_LINKED`. Confirmed,
+packed and shipped-by-hand orders can be linked; the order becomes `shipped` and the shipment `booked` with
+`linkedByHand: true`. From then on it is tracked like a booking made here: webhooks, the 30-minute check, delivered,
+returned, courier cash and alerts. `collectionAmount` and `carrierCharge` are what NCM's order says; when NCM's cash
+to collect differs from what the order expects, the answer carries a `warning` next to `data`. Removing the booking
+(`release`) and booking from here afterwards clears `linkedByHand`.
 
 NCM calls `POST /api/v1/integrations/ncm/webhook/<NCM_WEBHOOK_SECRET>` on status changes. The webhook only triggers a check: the backend then reads the parcel's full history from NCM, because NCM reports "Delivered" both for a delivery and for a return that reached the store. Parcels still travelling are also checked every 30 minutes, since NCM does not retry failed webhooks. `shipment_events` mirrors NCM's history. Outcomes:
 
