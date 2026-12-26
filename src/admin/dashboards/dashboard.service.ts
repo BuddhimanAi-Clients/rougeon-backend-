@@ -46,7 +46,9 @@ export async function sales(query: DashboardSalesQuery) {
     dashboardRepository.aggregateDiscounts(start, end),
     dashboardRepository.aggregateGiveawayDelivery(start, end),
   ]);
-  const total = aggregate.webTotal.plus(aggregate.posTotal);
+  // Delivery charges pass through to the courier, so sales count only what the clothes sold for.
+  const webSales = aggregate.webTotal.minus(aggregate.webDelivery);
+  const total = webSales.plus(aggregate.posTotal);
   const byName = new Map<string, { productName: string; productImageUrl: string | null; posUnits: number; webUnits: number; posRevenue: Prisma.Decimal; webRevenue: Prisma.Decimal }>();
   for (const [source, rows] of [['web', products.web], ['pos', products.pos]] as const) for (const row of rows) {
     const current = byName.get(row.productName) ?? { productName: row.productName, productImageUrl: row.productImageUrl, posUnits: 0, webUnits: 0, posRevenue: new Prisma.Decimal(0), webRevenue: new Prisma.Decimal(0) };
@@ -58,12 +60,14 @@ export async function sales(query: DashboardSalesQuery) {
   return {
     range: label,
     totalSales: Number(total.toFixed(2)),
-    webSales: Number(aggregate.webTotal.toFixed(2)),
-    // The advance or full payment, plus what the courier collected on delivery.
+    webSales: Number(webSales.toFixed(2)),
+    // Money from customers, delivery included: the advance or full payment, plus what the courier collected on delivery.
     webReceived: Number(aggregate.webTotal.minus(aggregate.webToCollect).toFixed(2)),
     webToCollect: Number(aggregate.webToCollect.toFixed(2)),
+    // Delivery charges customers paid on these orders: money for the courier, not sales.
+    deliveryCharged: { orders: aggregate.webDeliveryCount, amount: Number(aggregate.webDelivery.toFixed(2)) },
     // The part of webSales agreed in chat or by phone.
-    socialSales: Number(aggregate.webSocial.toFixed(2)),
+    socialSales: Number(aggregate.webSocial.minus(aggregate.webSocialDelivery).toFixed(2)),
     socialOrderCount: aggregate.webSocialCount,
     posSales: Number(aggregate.posTotal.toFixed(2)),
     orderCount: aggregate.webCount,

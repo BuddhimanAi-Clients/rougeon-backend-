@@ -91,16 +91,17 @@ after(async () => {
   await prisma.$disconnect();
 });
 
-test('a cash on delivery sale shows in full, and its cash arrives with the delivery', async () => {
+test('a cash on delivery sale counts its clothes as sales, and its cash arrives with the delivery', async () => {
   const order = await paidOrder();
   let now = await sales();
-  assert.deepEqual([now.webSales, now.webReceived, now.webToCollect, now.orderCount], [1050, 195, 855, 1]);
-  assert.equal(now.totalSales, 1050);
+  assert.deepEqual([now.webSales, now.webReceived, now.webToCollect, now.orderCount], [950, 195, 855, 1]);
+  assert.equal(now.totalSales, 950);
+  assert.deepEqual(now.deliveryCharged, { orders: 1, amount: 100 });
   assert.deepEqual((await api('/admin/courier-cash/summary')).body, { due: { orders: 0, amount: 0 }, onTheWay: { orders: 1, amount: 855 } });
 
   await finish(order.id, DELIVERED);
   now = await sales();
-  assert.deepEqual([now.webSales, now.webReceived, now.webToCollect], [1050, 1050, 0]);
+  assert.deepEqual([now.webSales, now.webReceived, now.webToCollect], [950, 1050, 0]);
   assert.deepEqual((await api('/admin/courier-cash/summary')).body, { due: { orders: 1, amount: 855 }, onTheWay: { orders: 0, amount: 0 } });
 });
 
@@ -108,13 +109,15 @@ test('a social order counts today with what was typed, and the courier completes
   const owner = await prisma.user.findFirstOrThrow({ where: { role: UserRole.admin } });
   const qr = await prisma.paymentQrConfiguration.create({ data: { objectKey: 'qr/cash.png', publicUrl: 'https://cdn.example.com/qr.png', detectedMimeType: 'image/png', byteSize: 10, providerName: 'Bank', accountName: 'ROGUEON', accountIdentifier: '1', instructions: 'Pay.', isActive: true, activatedAt: new Date(), codMerchandiseAdvancePercent: 10, uploadedById: owner.id } });
   const order = { items: [{ variantId, qty: 1 }], paymentMethod: 'cod', branch: 'ITAHARI' };
-  const total = Number((await api('/admin/orders/preview', { method: 'POST', body: order })).body.data.delivery.total);
+  const { total: quoted, fee: quotedFee } = (await api('/admin/orders/preview', { method: 'POST', body: order })).body.data.delivery;
+  const [total, fee] = [Number(quoted), Number(quotedFee)];
   history = ['Pickup Order Created'];
   const made = await api('/admin/orders', { method: 'POST', body: { ...order, requestId: randomUUID(), source: 'instagram', customer: { name: 'Sita Rai', phone: '9812345678', address: 'Main Road' }, paymentReceived: true, amountReceived: '300', expectedTotal: String(total), bookNow: true } });
   assert.equal(made.status, 201, JSON.stringify(made.body));
   await paidOrder();
   let now = await sales();
-  assert.deepEqual([now.webSales, now.socialSales, now.socialOrderCount, now.orderCount, now.webReceived], [total + 1050, total, 1, 2, 300 + 195]);
+  assert.deepEqual([now.webSales, now.socialSales, now.socialOrderCount, now.orderCount, now.webReceived], [total - fee + 950, total - fee, 1, 2, 300 + 195]);
+  assert.deepEqual(now.deliveryCharged, { orders: 2, amount: fee + 100 });
   history = DELIVERED;
   await refreshNcmShipment(made.body.data.id);
   now = await sales();
@@ -128,6 +131,7 @@ test('a returned parcel is no longer a sale and no cash is expected', async () =
   await finish((await paidOrder()).id, ['Pickup Order Created', 'Sent for Delivery', 'Sent to Vendor', 'Delivered']);
   const now = await sales();
   assert.deepEqual([now.webSales, now.webReceived, now.webToCollect, now.orderCount, now.unitsSold], [0, 0, 0, 0, 0]);
+  assert.deepEqual(now.deliveryCharged, { orders: 0, amount: 0 });
   assert.deepEqual((await api('/admin/courier-cash/summary')).body.due, { orders: 0, amount: 0 });
 });
 

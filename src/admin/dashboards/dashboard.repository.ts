@@ -1,19 +1,23 @@
 import { OrderSource, OrderStatus, PaymentStatus, Prisma, ProductStatus } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
 
-type WebAggregate = { total: Prisma.Decimal; toCollect: Prisma.Decimal; social: Prisma.Decimal; count: bigint; socialCount: bigint };
+type WebAggregate = { total: Prisma.Decimal; delivery: Prisma.Decimal; deliveryCount: bigint; toCollect: Prisma.Decimal; social: Prisma.Decimal; socialDelivery: Prisma.Decimal; count: bigint; socialCount: bigint };
 type PosAggregate = { total: Prisma.Decimal; count: bigint };
 type ProductAggregate = { productName: string; productImageUrl: string | null; units: bigint; revenue: Prisma.Decimal };
 
 /**
- * Online orders count in full on the day their payment was confirmed, and not at all once cancelled.
+ * Online orders count on the day their payment was confirmed, and not at all once cancelled.
+ * `total` is what customers pay, delivery included; `delivery` is the delivery part of it, which goes to the courier.
  * `toCollect` is the part customers still have to hand to the courier.
  */
 export async function aggregateSales(start: Date, end: Date) {
   const [webRows, posRows] = await Promise.all([
     prisma.$queryRaw<WebAggregate[]>(Prisma.sql`
       SELECT COALESCE(SUM(o."total"), 0) AS "total", COUNT(*) AS "count",
+        COALESCE(SUM(o."shippingFee"), 0) AS "delivery",
+        COUNT(*) FILTER (WHERE o."shippingFee" > 0) AS "deliveryCount",
         COALESCE(SUM(o."total") FILTER (WHERE o."source" <> ${OrderSource.website}::"OrderSource"), 0) AS "social",
+        COALESCE(SUM(o."shippingFee") FILTER (WHERE o."source" <> ${OrderSource.website}::"OrderSource"), 0) AS "socialDelivery",
         COUNT(*) FILTER (WHERE o."source" <> ${OrderSource.website}::"OrderSource") AS "socialCount",
         COALESCE(SUM(o."codCollectionAmount") FILTER (WHERE o."paymentMethod" = 'cod'::"WebPaymentMethod" AND o."status" <> ${OrderStatus.delivered}::"OrderStatus"), 0) AS "toCollect"
       FROM "orders" o
@@ -34,8 +38,11 @@ export async function aggregateSales(start: Date, end: Date) {
   ]);
   return {
     webTotal: webRows[0]?.total ?? new Prisma.Decimal(0),
+    webDelivery: webRows[0]?.delivery ?? new Prisma.Decimal(0),
+    webDeliveryCount: Number(webRows[0]?.deliveryCount ?? 0n),
     webToCollect: webRows[0]?.toCollect ?? new Prisma.Decimal(0),
     webSocial: webRows[0]?.social ?? new Prisma.Decimal(0),
+    webSocialDelivery: webRows[0]?.socialDelivery ?? new Prisma.Decimal(0),
     webSocialCount: Number(webRows[0]?.socialCount ?? 0n),
     webCount: Number(webRows[0]?.count ?? 0n),
     posTotal: posRows[0]?.total ?? new Prisma.Decimal(0),

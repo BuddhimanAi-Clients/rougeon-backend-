@@ -179,9 +179,12 @@ GET /api/v1/admin/dashboards/sales?date=2026-08-10
 GET /api/v1/admin/dashboards/sales?from=2026-08-01&to=2026-08-10
 ```
 
-`webSales` is the full value of online orders whose payment was confirmed in the period, delivery included, without
-cancelled or returned ones. `webReceived` is what customers have paid so far (advance or full payment, plus the courier's
-cash once delivered) and `webToCollect` the rest. `socialSales` and `socialOrderCount` are the part of `webSales` that came from social orders. A delivery moves the amount on the day of the sale, not of the delivery.
+`webSales` is the value of online orders whose payment was confirmed in the period, goods after discounts, **delivery left
+out**, without cancelled or returned ones. Delivery charges are the courier's money, not sales: `deliveryCharged { orders, amount }`
+is what customers paid for delivery on those orders (NCM delivery fee plus the pickup fee, `orders.shippingFee`).
+`webReceived` is the money customers have paid so far, delivery included (advance or full payment, plus the courier's
+cash once delivered), and `webToCollect` the rest, so `webReceived + webToCollect = webSales + deliveryCharged.amount`.
+`socialSales` and `socialOrderCount` are the part of `webSales` that came from social orders. A delivery moves the amount on the day of the sale, not of the delivery.
 
 ```
 GET /api/v1/admin/dashboards/stock-value   (units on hand × selling price; live and draft split, archived left out)
@@ -215,7 +218,7 @@ GET /api/v1/admin/reports/export?from=2026-12-01&to=2026-12-21   the same period
 ```
 `from` and `to` are Nepal calendar days, `from <= to`, at most 1100 days. Code in `src/admin/reports/`: `report.data.ts` reads the period, `report.service.ts` works out the figures, `report.workbook.ts` writes the Excel file.
 
-- **Sales** are counted the way the dashboard counts them, with one difference: a website order counts in full (goods after discounts, delivery left out) on the day its first payment was verified, so a COD order counts its whole value, not just the advance. Orders cancelled since are left out. POS sales count when rung up; PR giveaways are not sales and are listed apart, at cost.
+- **Sales** are counted the way the dashboard counts them (delivery left out), with one difference: a website order counts in full (goods after discounts, delivery left out) on the day its first payment was verified, so a COD order counts its whole value, not just the advance. Orders cancelled since are left out. POS sales count when rung up; PR giveaways are not sales and are listed apart, at cost.
 - **Cost** of a piece is the average landed cost (factory price plus freight, duty and other costs, spread by value) of the non-voided deliveries received before the period ends; without one, the variant's `costPrice`; without that, "missing". Missing-cost sales are left out of profit, and `summary.costCoverage` says what share of sales had a cost.
 - **Comparison**: the JSON carries `previousPeriod` with its summary. A month from the 1st is compared with the same days of the month before, a year from 1 January with the same dates a year before, anything else with the same number of days just before.
 - **Stock** at the start and end of the period is worked back from today's stock and the inventory log. Days of stock left = stock now ÷ pieces sold per day in the period; under 14 days is "running out"; the reorder hint is the pieces needed for 60 days at that pace.
@@ -229,6 +232,7 @@ Sales response breaks out web vs. POS separately, not just a combined total:
   "totalSales": 15400,
   "webSales": 9200,
   "posSales": 6200,
+  "deliveryCharged": { "orders": 11, "amount": 1925 },
   "orderCount": 12,
   "saleCount": 8
 }
