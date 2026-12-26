@@ -52,7 +52,10 @@ function formatPercent(value: Money) {
 }
 
 function formatDate(date: Date) {
-  return new Intl.DateTimeFormat('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: envVariables.BUSINESS_TIMEZONE }).format(date);
+  // 12-hour clock: "26 Dec 2026, 3:45 PM".
+  return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: envVariables.BUSINESS_TIMEZONE })
+    .format(date)
+    .replace(/\b(am|pm)\b/, (half) => half.toUpperCase());
 }
 
 function safeImageUrl(url: string | null | undefined) {

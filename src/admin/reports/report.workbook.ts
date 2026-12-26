@@ -11,13 +11,16 @@ import { COVER_TARGET_DAYS, RUNNING_OUT_DAYS, type Report } from './report.servi
 const MONEY = '#,##0.00';
 const WHOLE = '#,##0';
 const PERCENT = '0.0%';
-const DATE_TIME = 'yyyy-mm-dd hh:mm';
+const DATE_TIME = 'yyyy-mm-dd h:mm AM/PM';
 const DATE = 'yyyy-mm-dd';
 const INK = 'FF101114';
 const SOFT = 'FFF1F1EC';
 
 type Column = { header: string; key: string; width?: number; format?: string; note?: string };
 const rupees = (paisa: number) => Math.round(paisa) / 100;
+/** An hour of the day on the 12-hour clock: 15 → "3 PM–4 PM". */
+const twelve = (hour: number) => `${hour % 12 || 12} ${hour < 12 || hour === 24 ? 'AM' : 'PM'}`;
+const hourRange = (hour: number) => `${twelve(hour)}–${twelve(hour + 1)}`;
 const local = (date: Date | null | undefined) => (date ? wallClock(date).excel : null);
 const reasonLabels: Record<string, string> = {
   web_order: 'Website order', pos_sale: 'POS sale', restock: 'Restock', adjustment: 'Stock count correction', initial_stock: 'Opening stock',
@@ -142,7 +145,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
   table(workbook, 'By day', [{ header: 'Date', key: 'key', width: 12 }, { header: 'Day', key: 'weekday', width: 8 }, ...timeColumns], report.daily.map((row) => ({ ...row, weekday: new Date(`${row.key}T00:00:00Z`).toUTCString().slice(0, 3) })));
   table(workbook, 'By month', [{ header: 'Month', key: 'key', width: 10 }, ...timeColumns], report.monthly);
   table(workbook, 'Weekdays and hours', [{ header: 'Weekday or hour', key: 'name', width: 16 }, { header: 'Net sales (Rs)', key: 'netSales', format: MONEY, width: 16 }, { header: 'Orders and tickets', key: 'transactions', format: WHOLE, width: 14 }],
-    [...report.weekdays.map((row) => ({ name: row.day, netSales: row.netSales, transactions: row.transactions })), ...report.hours.filter((row) => row.transactions > 0).map((row) => ({ name: `${String(row.hour).padStart(2, '0')}:00–${String(row.hour).padStart(2, '0')}:59`, netSales: row.netSales, transactions: row.transactions }))],
+    [...report.weekdays.map((row) => ({ name: row.day, netSales: row.netSales, transactions: row.transactions })), ...report.hours.filter((row) => row.transactions > 0).map((row) => ({ name: hourRange(row.hour), netSales: row.netSales, transactions: row.transactions }))],
     'Which days and hours sell most. Hours with no sales are left out.');
 
   // 3. Products, categories, variants
