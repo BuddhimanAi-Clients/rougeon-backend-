@@ -303,8 +303,8 @@ test('complete POS API contract', async (context) => {
     assert.equal(receipt.body.data.items[0].price, '100.00');
     assert.equal(receipt.body.data.items[0].lineTotal, '200.00');
     assert.deepEqual(receipt.body.data.storeInfo, {
-      name: 'ROGUEON',
-      address: 'Kathmandu Maitedevi',
+      name: 'ROGUEON Test Store',
+      address: 'Test Store Address',
     });
     assert.equal(
       (
