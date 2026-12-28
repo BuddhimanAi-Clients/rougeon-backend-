@@ -11,7 +11,7 @@ import {
 import { AppError } from '../../shared/errors/app-error.js';
 import type { CartOwner } from '../cart/cart.schemas.js';
 import { paymentInstructions } from '../payments/payment-instructions.service.js';
-import { requireCompleteUserProfile } from '../../shared/customers/customer.service.js';
+import { findCompleteUserProfile } from '../../shared/customers/customer.service.js';
 import { membershipSnapshot, quoteMembership } from '../../shared/membership/membership.service.js';
 import { computeMembershipDiscount, type DiscountLineInput } from '../../shared/membership/discount.js';
 import { memberAlternatives, priceVariant } from '../../shared/promotions/sale-pricing.js';
@@ -99,13 +99,16 @@ export async function checkout(owner: CartOwner, input: CheckoutBody) {
       if ((address.ncmBranch ?? null) !== requestedBranch) {
         throw new AppError(409, 'ADDRESS_CHANGED', 'Your address changed. Please review delivery and try again.');
       }
-      const profile = await requireCompleteUserProfile(transaction, owner.userId);
-      const membership = await quoteMembership(transaction, profile.id);
-      membershipDiscountPercent = membership.discountPercent;
-      membershipTierSnapshot = membershipSnapshot(membership.tier);
+      // Without a finished membership there is no discount yet, but the order still counts once it is paid.
+      const profile = await findCompleteUserProfile(transaction, owner.userId);
+      if (profile) {
+        const membership = await quoteMembership(transaction, profile.id);
+        membershipDiscountPercent = membership.discountPercent;
+        membershipTierSnapshot = membershipSnapshot(membership.tier);
+      }
       delivery = {
         userId: owner.userId,
-        customerProfileId: profile.id,
+        ...(profile ? { customerProfileId: profile.id } : {}),
         shippingAddressId: address.id,
         guestName: user.name,
         guestPhone: address.phone,

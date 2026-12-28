@@ -410,12 +410,12 @@ async function createSaleWithInventoryPolicy(
       }
 
       const customer = input.customerProfileId
-        ? await transaction.customerProfile.findFirst({ where: { id: input.customerProfileId, state: 'active', normalizedPhone: { not: null }, normalizedEmail: { not: null }, birthDate: { not: null }, preferredCalendar: { not: null } } })
+        ? await transaction.customerProfile.findFirst({ where: { id: input.customerProfileId, state: 'active' } })
         : null;
       const manual = offlineInput ? undefined : input.manualDiscount;
       const isPr = manual?.kind === 'pr';
       if (input.customerProfileId && !customer) {
-        throw new AppError(422, 'POS_CUSTOMER_REQUIRED', 'That customer profile is not complete or active. Select another customer.');
+        throw new AppError(422, 'POS_CUSTOMER_REQUIRED', 'That customer profile is not active. Select another customer.');
       }
       if (!offlineInput && !customer && !isPr && !input.walkIn) {
         throw new AppError(422, 'POS_CUSTOMER_REQUIRED', 'Select or create a customer before completing this sale');
@@ -625,7 +625,7 @@ async function createSaleWithInventoryPolicy(
       if (customer && !isPr) {
         const accrual = await accrueMembership({ transaction, customerProfileId: customer.id, source: MembershipAccrualSource.pos_sale, posSaleId: createdSale.id, netMerchandiseAmount: total, now: occurredAt ?? new Date() });
         // A receipt days later would only confuse the customer.
-        if (past) return { sale: { ...createdSale, delivery, needsReview }, replayed: false };
+        if (past || !customer.normalizedEmail) return { sale: { ...createdSale, delivery, needsReview }, replayed: false };
         const email = posReceiptEmail({
           customerName: customer.fullName,
           saleNumber: createdSale.saleNumber,
@@ -648,7 +648,7 @@ async function createSaleWithInventoryPolicy(
         });
         await createEmailOutbox({
           kind: EmailKind.pos_receipt,
-          recipientEmail: customer.normalizedEmail!,
+          recipientEmail: customer.normalizedEmail,
           deduplicationKey: `pos-receipt:${createdSale.id}`,
           payload: email,
         }, transaction);

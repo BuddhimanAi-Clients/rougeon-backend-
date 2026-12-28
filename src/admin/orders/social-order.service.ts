@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { OrderPaymentStatus, OrderStatus, PaymentStatus, Prisma, ProductStatus, WebPaymentMethod } from '@prisma/client';
 import { logger } from '../../configs/logger.config.js';
 import { normalizeNepalPhone } from '../../shared/customers/customer.service.js';
+import { findOrCreateOrderCustomer } from '../../shared/customers/order-customer.service.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { splitPayment, splitReceived } from '../../shared/orders/payment-split.js';
 import { priceVariant } from '../../shared/promotions/sale-pricing.js';
@@ -83,7 +84,10 @@ async function saveOrder(adminId: string, input: SocialOrderBody) {
     const asked = splitPayment({ paymentMethod: input.paymentMethod, merchandise: subtotal, shippingFee: quote.total, advancePercent });
     if (!asked.total.equals(input.expectedTotal)) throw new AppError(409, 'PRICES_CHANGED', 'The price or delivery fee just changed. Check the new total with the customer and try again.');
     const split = input.amountReceived ? splitReceived(asked, input.paymentMethod, new Prisma.Decimal(input.amountReceived)) : { ...asked, paymentMethod: input.paymentMethod };
+    // Found or made here, so a wrong date of birth stops the form. Confirming the payment counts the order.
+    const profile = await findOrCreateOrderCustomer(transaction, input.customer);
     const { id } = await orderRepository.createOrder(transaction, {
+      customerProfileId: profile?.id ?? null,
       orderNumber: createOrderNumber(),
       requestId: input.requestId,
       source: input.source,

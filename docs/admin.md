@@ -149,10 +149,11 @@ It is an `orders` row with `source` other than `website` and a number starting w
 booked, tracked and reported like a website order.
 
 - Body: `requestId` (UUID; the same id never makes a second order), `source`, `sourceHandle?`, `items[{ variantId, qty }]`,
-  `customer { name, phone, address, email? }`, `branch`, `deliveryType`, `paymentMethod` (`cod` or `qr`),
+  `customer { name, phone, address, email?, birthday? { dobCalendar: AD | BS, dob { year, month, day } } }`, `branch`, `deliveryType`, `paymentMethod` (`cod` or `qr`),
   `paymentReceived: true`, `amountReceived?`, `staffNote?`, `expectedTotal`, `bookNow`.
 - Prices, running offers, delivery fee and the cash on delivery advance are the website's (`splitPayment` in `src/shared/orders/`).
-  `409 PRICES_CHANGED` when the total differs from `expectedTotal`. No membership discount or accrual, like a guest order.
+  `409 PRICES_CHANGED` when the total differs from `expectedTotal`. No membership discount, but the order counts
+  towards the membership of the phone number (see "Orders and membership" in `flow.md`). `birthday` is stored when the profile has none.
 - `amountReceived` is what the customer really paid; the courier collects the rest. Any amount above 0 is accepted for cash on
   delivery, also below the usual advance. The whole total makes it a full payment. `422 PAYMENT_TOO_HIGH` above the total,
   `422 PAYMENT_INCOMPLETE` for a full payment that is short. Left out, it is the website's amount.

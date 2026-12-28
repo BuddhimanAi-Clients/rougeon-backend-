@@ -4,6 +4,7 @@ import { logger } from '../../configs/logger.config.js';
 import { AppError } from '../errors/app-error.js';
 import { createEmailOutbox } from '../email/email.service.js';
 import { webOrderDeliveredEmail } from '../email/email-templates.js';
+import { reverseOrderMembership } from '../membership/membership.service.js';
 import { changeInventory } from '../inventory/inventory.service.js';
 import { notifyParcel, pushWaitingNotifications } from '../notifications/notification.service.js';
 import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchOrderDetails, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
@@ -246,16 +247,19 @@ export async function syncNcmShipment(orderId: string) {
         await changeInventory({ transaction: tx, variantId: item.variantId, changeQty: item.qty, reason: InventoryReason.restock, source: InventorySource.admin, referenceId: orderId });
       }
       await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.cancelled } });
+      await reverseOrderMembership(tx, orderId);
       await notifyParcel(tx, order, 'returned');
     }
     if (outcome === 'delivered' && (order.status === OrderStatus.shipped || order.status === OrderStatus.delivered)) {
       await tx.order.update({ where: { id: orderId }, data: { status: OrderStatus.delivered } });
       // Only the first time: later checks of the same parcel are not news.
       if (order.status === OrderStatus.shipped) await notifyParcel(tx, order, 'delivered');
-      const recipient = order.customerProfile?.normalizedEmail ?? order.user?.email ?? order.guestEmail;
+      // A guest's profile was only matched by phone, so nothing from it is used here.
+      const member = order.userId ? order.customerProfile : null;
+      const recipient = member?.normalizedEmail ?? order.user?.email ?? order.guestEmail;
       if (recipient) {
         const email = webOrderDeliveredEmail({
-          customerName: order.customerProfile?.fullName ?? order.user?.name ?? order.guestName ?? 'Customer',
+          customerName: member?.fullName ?? order.user?.name ?? order.guestName ?? 'Customer',
           order: {
             orderNumber: order.orderNumber,
             placedOnWebsite: order.source === 'website',

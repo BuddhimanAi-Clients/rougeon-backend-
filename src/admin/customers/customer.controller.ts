@@ -1,6 +1,6 @@
 import type { RequestHandler } from 'express';
 import { validatedBody, validatedParams, validatedQuery } from '../../shared/validation/validation.middleware.js';
-import type { CustomerProfileInput } from '../../shared/customers/customer.schemas.js';
+import type { CustomerCorrection, CustomerProfileInput } from '../../shared/customers/customer.schemas.js';
 import type { BirthdayQuery, CustomerDirectoryQuery } from '../../shared/customers/directory.schemas.js';
 import * as directory from '../../shared/customers/directory.service.js';
 import { createPosCustomer } from '../../shared/customers/customer.service.js';
@@ -9,4 +9,4 @@ export const list: RequestHandler = async (request, response) => response.json(a
 export const birthdays: RequestHandler = async (request, response) => response.json(await directory.birthdays({ ...validatedQuery<BirthdayQuery>(request), mode: 'today' }));
 export const getOne: RequestHandler = async (request, response) => response.json({ data: await directory.getCustomer(validatedParams<{ id: string }>(request).id) });
 export const create: RequestHandler = async (request, response) => response.status(201).json({ data: await createPosCustomer(validatedBody<CustomerProfileInput>(request)) });
-export const correct: RequestHandler = async (request, response) => response.json({ data: await service.correct(validatedParams<{ id: string }>(request).id, validatedBody<CustomerProfileInput>(request)) });
+export const correct: RequestHandler = async (request, response) => response.json({ data: await service.correct(validatedParams<{ id: string }>(request).id, validatedBody<CustomerCorrection>(request)) });

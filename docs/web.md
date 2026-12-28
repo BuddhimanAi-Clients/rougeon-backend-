@@ -732,6 +732,14 @@ The shipping-fee question is settled: delivery is priced live from Nepal Can Mov
 
 ## 18. Customer profile and membership sign-up
 
+Checkout never needs a membership. A guest, or a signed-in customer without a finished profile, orders without a
+discount and the order still counts once it is paid (see "Orders and membership" in `flow.md`).
+
+`POST /api/v1/checkout/membership-progress` (public, 60 a minute per address) takes `{ name, phone, email? }` and returns
+`{ data: { spentThisYear, tier { name, discountPercent } | null, nextTiers[{ name, threshold, discountPercent }] } }`.
+The spend is given only when the profile of that phone number also has the same first name or email. Otherwise the answer
+is that of a new customer, so a phone number alone reveals nothing.
+
 ```http
 POST /api/v1/customers/membership-signup   save membership details at sign-up (linked after email verification)
 GET  /api/v1/customers/me                  the signed-in customer's profile, tier and yearly spend

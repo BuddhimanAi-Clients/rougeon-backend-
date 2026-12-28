@@ -4,6 +4,7 @@ import type { Server } from 'node:http';
 import { after, before, beforeEach, mock, test } from 'node:test';
 import { ProductStatus, UserRole } from '@prisma/client';
 import { app } from '../../src/app.js';
+import { countOrderForMembership } from '../../src/shared/customers/order-customer.service.js';
 import { prisma } from '../../src/configs/database.config.js';
 import { pushWaitingNotifications } from '../../src/shared/notifications/notification.service.js';
 import { setPushSender, type PushMessage } from '../../src/shared/notifications/push.service.js';
@@ -36,6 +37,8 @@ async function signUp(email: string, role: UserRole) {
   return (await api('/auth/sign-in/email', { method: 'POST', body: credentials, cookie: null })).cookie!;
 }
 const truncate = () => prisma.$executeRawUnsafe('TRUNCATE TABLE "email_outbox", "payments", "order_items", "orders", "inventory_logs", "product_variants", "products", "categories", "sessions", "accounts", "verifications", "users" RESTART IDENTITY CASCADE');
+
+const clearOrders = () => prisma.$executeRawUnsafe('TRUNCATE TABLE "orders", "customer_profiles" CASCADE');
 
 /** Rs 950 of goods and Rs 100 delivery; Rs 195 paid in advance, Rs 855 for the courier to collect. */
 async function paidOrder(method: 'cod' | 'qr' = 'cod') {
@@ -81,7 +84,7 @@ before(async () => {
   });
   variantId = product.variants[0]!.id;
 });
-beforeEach(async () => { await pushWaitingNotifications(); await prisma.order.deleteMany(); sent = []; });
+beforeEach(async () => { await pushWaitingNotifications(); await clearOrders(); sent = []; });
 after(async () => {
   setPushSender(null);
   await new Promise<void>((resolve) => { server.close(() => { resolve(); }); });
@@ -123,16 +126,20 @@ test('a social order counts today with what was typed, and the courier completes
   now = await sales();
   assert.deepEqual([now.webReceived, now.webToCollect], [total + 195, 855]);
   assert.equal((await api('/admin/courier-cash/summary')).body.due.amount, total - 300);
-  await prisma.order.deleteMany();
+  await clearOrders();
   await prisma.paymentQrConfiguration.delete({ where: { id: qr.id } });
 });
 
 test('a returned parcel is no longer a sale and no cash is expected', async () => {
-  await finish((await paidOrder()).id, ['Pickup Order Created', 'Sent for Delivery', 'Sent to Vendor', 'Delivered']);
+  const order = await paidOrder();
+  await prisma.$transaction((transaction) => countOrderForMembership(transaction, order, new Date()));
+  assert.equal(Number((await prisma.customerMembershipYear.findFirstOrThrow()).eligibleNetSpend), 950);
+  await finish(order.id, ['Pickup Order Created', 'Sent for Delivery', 'Sent to Vendor', 'Delivered']);
   const now = await sales();
   assert.deepEqual([now.webSales, now.webReceived, now.webToCollect, now.orderCount, now.unitsSold], [0, 0, 0, 0, 0]);
   assert.deepEqual(now.deliveryCharged, { orders: 0, amount: 0 });
   assert.deepEqual((await api('/admin/courier-cash/summary')).body.due, { orders: 0, amount: 0 });
+  assert.equal(Number((await prisma.customerMembershipYear.findFirstOrThrow()).eligibleNetSpend), 0, 'and no membership spend');
 });
 
 test('the Admin ticks off cash that reached the bank, and can take it back', async () => {

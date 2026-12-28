@@ -1,5 +1,6 @@
 import { OrderSource } from '@prisma/client';
 import { z } from 'zod';
+import { birthdaySchema } from '../../shared/customers/customer.schemas.js';
 import { DEFAULT_DELIVERY_TYPE, DELIVERY_TYPES } from '../../shared/shipping/delivery-types.js';
 
 export const SOCIAL_SOURCES = [OrderSource.instagram, OrderSource.facebook, OrderSource.tiktok, OrderSource.whatsapp, OrderSource.phone, OrderSource.other] as const;
@@ -24,6 +25,7 @@ export const socialOrderBodySchema = z.object({
     phone: z.string().trim().min(7, 'Enter the customer\'s phone number').max(32),
     address: z.string().trim().min(5, 'Enter the full address').max(500),
     email: z.email().max(320).optional(),
+    birthday: birthdaySchema.optional(),
   }).strict(),
   branch,
   deliveryType,

@@ -104,6 +104,20 @@ turned alerts on.
 
 ---
 
+### Orders and membership
+
+Every paid sale counts towards the yearly spend of one `customer_profiles` row: POS sales with a customer, website orders
+(account or guest) and social orders. PR giveaways never count.
+
+- Confirming the payment of an order finds the profile by phone number, then by email, and otherwise makes one from the
+  order's name, phone and email. Such a profile may have no email or birthday. Missing details are filled in by later
+  orders; nothing already there is replaced. An unpaid order makes nothing.
+- A phone number that is not a Nepali mobile number leaves the order without a membership.
+- Cancelling a paid order, or its return by the courier, takes its amount out again, and the tier with it when the
+  spend no longer reaches it.
+- Guests get no member discount. When they sign up, their account joins the unlinked profile: by verified email, or by
+  phone number with the same first name when the profile has no email or birthday yet.
+
 ## 3. POS Flow
 
 ### 3.1 Staff login

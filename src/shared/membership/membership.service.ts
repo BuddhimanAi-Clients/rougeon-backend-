@@ -55,4 +55,31 @@ export async function accrueMembership(input: { transaction: Transaction; custom
   return { replayed: false, newlyUnlocked: upgraded, membership: { year, membershipYearId: updated.id, tier: updated.activeTierVersion as TierVersion | null, discountPercent: updated.activeTierVersion?.discountPercent ?? new Prisma.Decimal(0), eligibleNetSpend: updated.eligibleNetSpend } satisfies MembershipQuote };
 }
 
+/**
+ * Takes a cancelled or returned order back out of the year it counted in. A
+ * tier that is no longer reached is lost. Does nothing the second time.
+ */
+export async function reverseOrderMembership(transaction: Transaction, orderId: string) {
+  const accrual = await transaction.membershipAccrual.findUnique({ where: { orderId }, include: { membershipYear: true } });
+  if (!accrual) return;
+  const record = await currentYear(transaction, accrual.customerProfileId, accrual.membershipYear.year);
+  // Someone else took it back while this waited for the lock.
+  if ((await transaction.membershipAccrual.deleteMany({ where: { id: accrual.id } })).count === 0) return;
+  const spend = record.eligibleNetSpend.minus(accrual.netMerchandiseAmount);
+  const tier = record.activeTierVersion;
+  if (!tier || tier.threshold.lte(spend)) {
+    await transaction.customerMembershipYear.update({ where: { id: record.id }, data: { eligibleNetSpend: spend } });
+    return;
+  }
+  const lower = await transaction.membershipTier.findFirst({
+    where: { isActive: true, threshold: { lte: spend }, rank: { lt: tier.rank } },
+    orderBy: { rank: 'desc' },
+    include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+  });
+  await transaction.customerMembershipYear.update({
+    where: { id: record.id },
+    data: { eligibleNetSpend: spend, activeTierId: lower?.id ?? null, activeTierVersionId: lower?.versions[0]?.id ?? null, ...(lower ? {} : { activatedAt: null }) },
+  });
+}
+
 export function membershipSnapshot(tier: TierVersion | null) { return snapshot(tier); }

@@ -2,7 +2,7 @@ import { Prisma, PreferredCalendar, CustomerProfileState, MembershipSignupStatus
 import { AppError } from '../errors/app-error.js';
 import { prisma } from '../../configs/database.config.js';
 import { bsToAd, parseAdDate } from '../calendar/calendar.service.js';
-import type { CustomerProfileInput } from './customer.schemas.js';
+import type { CustomerBirthday, CustomerProfileInput } from './customer.schemas.js';
 import * as repository from './customer.repository.js';
 
 export function normalizeEmail(email: string) { return email.trim().toLowerCase(); }
@@ -23,7 +23,13 @@ export function walkInPhone(phone: string | undefined, lenient = false) {
   try { return normalizeNepalPhone(phone); } catch (error) { if (lenient) return phone; throw error; }
 }
 
-function resolvedDob(input: CustomerProfileInput) {
+/** "Ram" and "ram thapa" are taken for the same person. */
+export function sameFirstName(left: string, right: string) {
+  const first = (name: string) => name.trim().toLowerCase().split(/\s+/)[0]!;
+  return first(left).length > 1 && first(left) === first(right);
+}
+
+export function resolvedDob(input: CustomerBirthday) {
   if (input.dobCalendar === 'AD') return { birthDate: parseAdDate(input.dob), preferredCalendar: PreferredCalendar.AD, bsBirthMonth: null, bsBirthDay: null };
   const converted = bsToAd(input.dob);
   return { birthDate: converted.date, preferredCalendar: PreferredCalendar.BS, bsBirthMonth: converted.bsMonth, bsBirthDay: converted.bsDay };
@@ -37,9 +43,12 @@ export async function createPosCustomer(input: CustomerProfileInput, transaction
   const phoneMatch = profiles.find((profile) => profile.normalizedPhone === normalizedPhone);
   const emailMatch = profiles.find((profile) => profile.normalizedEmail === normalizedEmail);
   if (phoneMatch && emailMatch && phoneMatch.id !== emailMatch.id) throw new AppError(409, 'CUSTOMER_IDENTITY_CONFLICT', 'Phone and email belong to different customer profiles');
-  if (phoneMatch || emailMatch) throw new AppError(409, 'CUSTOMER_ALREADY_EXISTS', 'A customer with this phone or email already exists');
+  // Known only from an order so far: the full details complete that profile.
+  const unfinished = phoneMatch && !phoneMatch.userId && phoneMatch.state === CustomerProfileState.active && (!phoneMatch.normalizedEmail || (emailMatch && !phoneMatch.birthDate)) ? phoneMatch : null;
+  if (!unfinished && (phoneMatch || emailMatch)) throw new AppError(409, 'CUSTOMER_ALREADY_EXISTS', 'A customer with this phone or email already exists');
   const dob = resolvedDob(input);
   const data = { fullName: input.fullName, normalizedPhone, normalizedEmail, ...dob, state: CustomerProfileState.active } satisfies Prisma.CustomerProfileUncheckedCreateInput;
+  if (unfinished) return client ? repository.update(client, unfinished.id, data) : prisma.$transaction((tx) => repository.update(tx, unfinished.id, data));
   if (client) return repository.create(client, data);
   return prisma.$transaction((tx) => repository.create(tx, data));
 }
@@ -93,11 +102,20 @@ export async function resolveVerifiedMembershipSignup(userId: string) {
     const phoneMatch = profiles.find((profile) => profile.normalizedPhone === claim.normalizedPhone);
     const emailMatch = profiles.find((profile) => profile.normalizedEmail === claim.normalizedEmail);
     if (phoneMatch || emailMatch) {
-      if (!phoneMatch || !emailMatch || phoneMatch.id !== emailMatch.id || phoneMatch.userId || phoneMatch.state !== CustomerProfileState.active) {
+      const match = phoneMatch && emailMatch && phoneMatch.id !== emailMatch.id ? null : phoneMatch ?? emailMatch!;
+      // A profile made from an order can lack the email or birthday, or carry an email nobody
+      // verified. The verified email is enough to join it, and otherwise the phone with the name.
+      const unfinished = match && (!match.normalizedEmail || !match.birthDate);
+      const safe = match && !match.userId && match.state === CustomerProfileState.active
+        && ((phoneMatch && emailMatch) || (unfinished && (emailMatch || sameFirstName(match.fullName, claim.fullName))));
+      if (!safe) {
         await transaction.membershipSignupClaim.update({ where: { userId }, data: { status: MembershipSignupStatus.conflict, conflictReason: 'The phone and email cannot be safely matched to one unlinked active membership.' } });
         return { complete: false as const, status: 'identity_conflict' as const };
       }
-      const profile = await transaction.customerProfile.update({ where: { id: phoneMatch.id }, data: { userId } });
+      const profile = await transaction.customerProfile.update({ where: { id: match.id }, data: {
+        userId, normalizedPhone: claim.normalizedPhone, normalizedEmail: claim.normalizedEmail,
+        ...(match.birthDate && match.preferredCalendar ? {} : { birthDate: claim.birthDate, preferredCalendar: claim.preferredCalendar, bsBirthMonth: claim.bsBirthMonth, bsBirthDay: claim.bsBirthDay }),
+      } });
       await transaction.user.update({ where: { id: userId }, data: { name: profile.fullName, phone: profile.normalizedPhone } });
       await transaction.membershipSignupClaim.update({ where: { userId }, data: { status: MembershipSignupStatus.linked, conflictReason: null } });
       return profile;
@@ -108,10 +126,9 @@ export async function resolveVerifiedMembershipSignup(userId: string) {
   });
 }
 
-export async function requireCompleteUserProfile(transaction: Prisma.TransactionClient, userId: string) {
+/** The membership of a signed-in customer, or null while they have not finished it. */
+export async function findCompleteUserProfile(transaction: Prisma.TransactionClient, userId: string) {
   const profile = await transaction.customerProfile.findUnique({ where: { userId } });
-  if (!profile || profile.state !== CustomerProfileState.active || !profile.normalizedPhone || !profile.normalizedEmail || !profile.birthDate || !profile.preferredCalendar) {
-    throw new AppError(422, 'CUSTOMER_PROFILE_REQUIRED', 'Complete your customer profile before using membership checkout');
-  }
-  return profile;
+  const complete = profile && profile.state === CustomerProfileState.active && profile.normalizedPhone && profile.normalizedEmail && profile.birthDate && profile.preferredCalendar;
+  return complete ? profile : null;
 }

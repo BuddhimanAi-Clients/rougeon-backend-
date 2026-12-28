@@ -42,4 +42,11 @@ export const checkoutBodySchema = z.union([
   guestCheckoutSchema,
 ]);
 
+export const membershipProgressBodySchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  phone: z.string().trim().min(5).max(30),
+  email: z.string().trim().email().max(320).optional(),
+}).strict();
+export type MembershipProgressBody = z.infer<typeof membershipProgressBodySchema>;
+
 export type CheckoutBody = z.infer<typeof checkoutBodySchema>;

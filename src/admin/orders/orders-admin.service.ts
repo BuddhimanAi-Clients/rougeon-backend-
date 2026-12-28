@@ -7,7 +7,6 @@ import {
   RefundStatus,
   ShipmentBookingStatus,
   WebPaymentMethod,
-  MembershipAccrualSource,
   EmailKind,
   OrderSource,
   Prisma,
@@ -17,7 +16,8 @@ import { envVariables } from '../../configs/env.config.js';
 import { paginatedResult } from '../../shared/http/pagination.js';
 import { changeInventory } from '../../shared/inventory/inventory.service.js';
 import { getPrivateObject } from '../../shared/media/media.service.js';
-import { accrueMembership } from '../../shared/membership/membership.service.js';
+import { countOrderForMembership } from '../../shared/customers/order-customer.service.js';
+import { reverseOrderMembership } from '../../shared/membership/membership.service.js';
 import { bookingInProgress } from '../../shared/shipping/shipping.service.js';
 import { resolvePrDelivery } from '../../shared/shipping/pr-delivery.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
@@ -201,21 +201,15 @@ async function verifyPaymentInTransaction(transaction: Prisma.TransactionClient,
   let receiptEmail = order.guestEmail ?? undefined;
   let customerName = order.guestName ?? 'Customer';
   let eligibleNetSpend: Prisma.Decimal | undefined;
-  // Guests intentionally have no customerProfileId and never accrue membership.
-  if (order.customerProfileId) {
-    const accrual = await accrueMembership({
-      transaction,
-      customerProfileId: order.customerProfileId,
-      source: MembershipAccrualSource.web_order,
-      orderId: id,
-      netMerchandiseAmount: order.subtotal.minus(order.merchandiseDiscount),
-      now,
-    });
-    const customer = await transaction.customerProfile.findUnique({ where: { id: order.customerProfileId } });
-    receiptEmail = customer?.normalizedEmail ?? receiptEmail;
-    customerName = customer?.fullName ?? customerName;
-    eligibleNetSpend = accrual.membership.eligibleNetSpend;
+  // Every paid order counts, also from guests and social orders.
+  const counted = await countOrderForMembership(transaction, order, now);
+  if (counted && order.userId) {
+    receiptEmail = counted.profile.normalizedEmail ?? receiptEmail;
+    customerName = counted.profile.fullName;
   }
+  // Without an account the profile was only matched by phone. The receipt goes to the address
+  // on the order, and says what they spent this year only when that is the profile's address.
+  if (counted && (order.userId || counted.profile.normalizedEmail === receiptEmail?.toLowerCase())) eligibleNetSpend = counted.eligibleNetSpend;
   if (receiptEmail) {
     // One email carries both the confirmation and the itemised receipt.
     const email = webOrderConfirmedEmail({
@@ -287,6 +281,7 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
       refundReason: input.reason ?? (wasReturned ? 'Order returned to store' : 'Cancelled before courier handoff'),
       refundRequestedAt: new Date(),
     });
+    await reverseOrderMembership(transaction, id);
     return orderRepository.findOrderDetailInTransaction(transaction, id);
   });
 }
