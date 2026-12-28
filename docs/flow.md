@@ -118,6 +118,9 @@ Every paid sale counts towards the yearly spend of one `customer_profiles` row: 
 - Guests get no member discount. When they sign up, their account joins the unlinked profile: by verified email, or by
   phone number with the same first name when the profile has no email or birthday yet.
 
+Orders confirmed before this rule are counted once with `npm run membership:past-orders` on the server: a preview of this
+year's paid guest and social orders, saved with `-- --apply`. Running it again changes nothing.
+
 ## 3. POS Flow
 
 ### 3.1 Staff login

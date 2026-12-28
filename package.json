@@ -18,6 +18,7 @@
     "dev": "tsx watch src/server.ts",
     "bootstrap:admin": "tsx src/scripts/bootstrap-admin.ts",
     "reset:launch": "tsx src/scripts/reset-launch.ts",
+    "membership:past-orders": "tsx src/scripts/count-past-orders.ts",
     "worker:email": "tsx src/workers/email.worker.ts",
     "build": "prisma generate && tsc -p tsconfig.json",
     "start": "node dist/server.js",

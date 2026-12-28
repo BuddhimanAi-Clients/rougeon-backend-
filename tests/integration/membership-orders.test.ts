@@ -6,6 +6,7 @@ import { ProductStatus, SaleScope, UserRole } from '@prisma/client';
 import { app } from '../../src/app.js';
 import { verifyPayment } from '../../src/admin/orders/orders-admin.service.js';
 import { prisma } from '../../src/configs/database.config.js';
+import { countPastOrders } from '../../src/scripts/past-membership.js';
 import { countOrderForMembership } from '../../src/shared/customers/order-customer.service.js';
 import { resolveVerifiedMembershipSignup, saveMembershipSignupClaim } from '../../src/shared/customers/customer.service.js';
 
@@ -265,4 +266,27 @@ test('staff complete a member known only from an order', async () => {
   const completed = await api('/pos/customers', { method: 'POST', cookie: cashierCookie, body: details });
   assert.deepEqual([completed.status, completed.body.data.id], [201, id]);
   assert.equal((await api('/pos/customers', { method: 'POST', cookie: cashierCookie, body: details })).status, 409);
+});
+
+test('earlier guest and social orders of this year are counted once, after a preview', async () => {
+  const past = (number: string, extra: Record<string, unknown> = {}, paidAt = new Date()) => prisma.order.create({ data: {
+    orderNumber: number, status: 'delivered', paymentStatus: 'paid', paymentMethod: 'qr', subtotal: '3000', shippingFee: '100', total: '3100', guestName: 'Ram Thapa', guestPhone: PHONE, ...extra,
+    payments: { create: { method: 'qr', amount: '3100', status: 'success', paidAt } },
+  } });
+  await past('OLD-1');
+  await past('OLD-2', { source: 'instagram' });
+  await past('OLD-3', { status: 'cancelled' });
+  await past('OLD-4', {}, new Date(Date.now() - 370 * 86_400_000));
+  await past('OLD-5', { guestPhone: '021-555555' });
+  await create();
+  assert.deepEqual(await spend(), [4000, 'Silver']);
+
+  const preview = await countPastOrders(prisma, { apply: false });
+  assert.deepEqual([preview.orders, preview.counted, preview.noMobileNumber, preview.amount, preview.customers, preview.newCustomers, preview.tiers], [3, 2, 1, '6000.00', 1, 0, { Gold: 1 }]);
+  assert.deepEqual(await spend(), [4000, 'Silver'], 'a preview changes nothing');
+  assert.deepEqual(await countPastOrders(prisma, { apply: true }), preview);
+  assert.deepEqual(await spend(), [10000, 'Gold']);
+  assert.equal((await countPastOrders(prisma, { apply: true })).counted, 0);
+  assert.deepEqual(await spend(), [10000, 'Gold']);
+  assert.equal(await prisma.emailOutbox.count(), 0);
 });
