@@ -6,11 +6,13 @@ const ORDER_WINDOW_MS = 60 * 60 * 1_000;
 
 export async function recordVisit(body: VisitBody) {
   const source = visitSource(body);
+  const fromAd = source === 'meta_ad' || body.recentAd;
   await visitRepository.createVisit({
     id: body.id,
     source,
-    campaign: body.utmCampaign || null,
-    fromAd: source === 'meta_ad' || body.recentAd,
+    // Someone who comes back by themselves after tapping an ad still belongs to that ad.
+    campaign: body.utmCampaign || (fromAd && body.adCampaign) || null,
+    fromAd,
     landingPath: body.path,
   });
 }

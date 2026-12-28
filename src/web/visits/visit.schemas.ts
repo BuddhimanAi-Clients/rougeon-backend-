@@ -14,6 +14,8 @@ export const visitBodySchema = z
     referrer: label(120),
     /** This browser came from a Meta ad during the last 7 days. */
     recentAd: z.boolean().default(false),
+    /** The campaign of that ad, sent on a later visit that has no tags of its own. */
+    adCampaign: label(120),
   })
   .strict();
 

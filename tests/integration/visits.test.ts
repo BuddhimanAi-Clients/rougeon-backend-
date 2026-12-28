@@ -43,7 +43,7 @@ async function visit(body: object = {}, agent?: string) {
   return id;
 }
 const event = async (id: string, body: object) => (await api(`/visits/${id}/events`, { method: 'POST', body })).status;
-const report = async (from = today(), to = today(), audience = '') => (await api(`/admin/visits?from=${from}&to=${to}${audience && `&audience=${audience}`}`, { cookie: ownerCookie })).body.data;
+const report = async (from = today(), to = today(), audience = '', campaign = '') => (await api(`/admin/visits?from=${from}&to=${to}${audience && `&audience=${audience}`}${campaign && `&campaign=${encodeURIComponent(campaign)}`}`, { cookie: ownerCookie })).body.data;
 
 async function buy(qty = 2) {
   const added = await api('/cart/items', { method: 'POST', body: { variantId: teeVariant, qty } });
@@ -148,6 +148,40 @@ test('Instagram message visits have their own figures, apart from the ads', asyn
   const ads = await report();
   assert.deepEqual([ads.visits, ads.ad.productViews, ads.ad.orders], [{ total: 4, ad: 1 }, 1, 0]);
   assert.equal((await api(`/admin/visits?from=${today()}&to=${today()}&audience=all`, { cookie: ownerCookie })).status, 400);
+});
+
+test('each ad campaign has its own figures, and a visitor coming back stays with their ad', async () => {
+  const catalog = await visit({ ...AD, utmCampaign: 'reign-catalog-dec' });
+  await event(catalog, { type: 'product_view', productId: teeId });
+  await event(catalog, { type: 'add_to_cart', productId: teeId });
+  const back = await visit({ recentAd: true, adCampaign: 'reign-catalog-dec' });
+  await event(back, { type: 'checkout' });
+  await event(back, { type: 'order', orderId: await buy(2) });
+  const hoodie = await visit(AD);
+  await event(hoodie, { type: 'product_view', productId: capId });
+  await visit({ recentAd: true });
+  await visit({ adCampaign: 'reign-catalog-dec' });
+
+  const all = await report();
+  assert.deepEqual(all.visits, { total: 5, ad: 4 }, 'a campaign sent without an ad behind it is ignored');
+  assert.equal(all.campaign, null);
+  assert.deepEqual(all.campaigns.map((row: { campaign: string | null; visits: number; productViews: number; addToBag: number; checkout: number; orders: number; orderValue: number }) => [row.campaign, row.visits, row.productViews, row.addToBag, row.checkout, row.orders, row.orderValue]), [
+    ['reign-catalog-dec', 2, 1, 1, 1, 1, 2500],
+    ['reign-hoodie', 1, 1, 0, 0, 0, 0],
+    [null, 1, 0, 0, 0, 0, 0],
+  ]);
+
+  const one = await report(today(), today(), '', 'reign-catalog-dec');
+  assert.equal(one.campaign, 'reign-catalog-dec');
+  assert.deepEqual(one.visits, { total: 5, ad: 2 });
+  assert.deepEqual(one.ad, { productViews: 1, addToBag: 1, checkout: 1, orders: 1, orderValue: 2500, paidOrders: 0, paidValue: 0 });
+  assert.deepEqual(one.products.map((row: { name: string }) => row.name), ['Logo Tee']);
+  assert.equal(one.series[0].ad, 2);
+  assert.equal(one.campaigns.length, 3, 'the table keeps every campaign');
+
+  const other = await report(today(), today(), '', 'reign-hoodie');
+  assert.deepEqual([other.visits.ad, other.ad.productViews, other.ad.orders, other.orders.length], [1, 1, 0, 0]);
+  assert.equal((await report(today(), today(), 'dm', 'reign-catalog-dec')).visits.ad, 0, 'an ad campaign is not a message link');
 });
 
 test('days follow Nepal time and quiet days show as zero', async () => {

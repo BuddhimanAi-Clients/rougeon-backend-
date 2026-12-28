@@ -747,7 +747,7 @@ POST /api/v1/visits                 a visit starts (the browser makes the UUID)
 POST /api/v1/visits/:id/events      product_view | add_to_cart (productId), checkout, order (orderId)
 ```
 
-Public, always `204`. No name, phone, IP address or account is stored. Body of a visit: `id`, `path`, and optionally `utmSource`, `utmMedium`, `utmCampaign`, `referrer` (host only) and `recentAd` (this browser tapped a Meta ad in the last 7 days).
+Public, always `204`. No name, phone, IP address or account is stored. Body of a visit: `id`, `path`, and optionally `utmSource`, `utmMedium`, `utmCampaign`, `referrer` (host only) `recentAd` (this browser tapped a Meta ad in the last 7 days) and `adCampaign` (that ad's `utm_campaign`, kept as the visit's campaign when the link itself has none, so a visitor coming back is still counted for their ad).
 
 - A visit is an **ad visit** when its link is tagged with a Meta `utm_source` and a paid `utm_medium`, for example `?utm_source=ig&utm_medium=paid&utm_campaign=reign-hoodie`, or when `recentAd` is true. `fbclid` alone is not proof: Facebook adds it to unpaid links too. **Every ad link must carry these tags.**
 - Robots and link previews, unknown visits or products, and orders older than an hour are dropped quietly.
