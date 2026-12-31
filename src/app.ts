@@ -7,6 +7,7 @@ import { posRouter } from './pos/pos.routes.js';
 import { auth } from './shared/auth/auth.config.js';
 import { authEmailRateLimit } from './shared/auth/auth-rate-limit.middleware.js';
 import { errorHandler } from './shared/errors/error.middleware.js';
+import { trustedOrigin } from './shared/http/trusted-origin.middleware.js';
 import { notFoundHandler } from './shared/errors/not-found.middleware.js';
 import { sharedProductRouter } from './shared/products/product.routes.js';
 import { webRouter } from './web/web.routes.js';
@@ -29,6 +30,8 @@ app.use(
 
 // Better Auth must receive the untouched request body.
 app.all('/api/v1/auth/*splat', authEmailRateLimit, toNodeHandler(auth));
+
+app.use(trustedOrigin);
 
 // A bulk product import sends the whole spreadsheet as JSON.
 app.use('/api/v1/admin/imports', express.json({ limit: '8mb' }));

@@ -76,6 +76,7 @@ export const auth = betterAuth({
     // admin-only staff provisioning path below.
     requireEmailVerification: true,
     autoSignIn: false,
+    revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => {
       await enqueueAuthEmail({ kind: EmailKind.auth_password_reset, to: user.email, ...resetPasswordEmail({ name: user.name, url }) });
     },
