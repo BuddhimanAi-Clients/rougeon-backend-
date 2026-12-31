@@ -313,6 +313,15 @@ function assertPastDate(occurredAt: Date) {
   if (age > MAX_PAST_DAYS * DAY) throw new AppError(422, 'PAST_SALE_TOO_OLD', 'The sale is more than five years old. Check the year');
 }
 
+/**
+ * An offline sale is never refused for its date, because the goods have already left the shop. But
+ * the date also decides which offer prices apply, so an unlikely one is checked by an admin.
+ */
+function hasDoubtfulDate(occurredAt: Date) {
+  const age = Date.now() - occurredAt.getTime();
+  return age < -10 * 60 * 1000 || age > OLD_SALE_DAYS * DAY;
+}
+
 async function createSaleWithInventoryPolicy(
   staffId: string,
   input: CreateSaleInput | CreateOfflineSaleInput | CreatePastSaleInput,
@@ -556,7 +565,7 @@ async function createSaleWithInventoryPolicy(
         left.variantId.localeCompare(right.variantId),
       );
 
-      let needsReview = payment.adjusted;
+      let needsReview = payment.adjusted || Boolean(offlineInput && hasDoubtfulDate(offlineInput.occurredAt));
 
       for (const item of past?.reduceStock === false ? [] : inventoryItems) {
         const inventoryResult = await changeInventory({

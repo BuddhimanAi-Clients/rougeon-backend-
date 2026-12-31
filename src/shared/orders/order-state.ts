@@ -1,0 +1,64 @@
+import { OrderStatus, PaymentStatus, ShipmentBookingStatus } from '@prisma/client';
+import { AppError } from '../errors/app-error.js';
+
+/**
+ * The one place that says how an order may move by hand. Two moves happen elsewhere on purpose:
+ * pending -> confirmed when a payment is approved, and anything the courier reports.
+ */
+const transitions: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
+  pending: [OrderStatus.cancelled],
+  confirmed: [OrderStatus.packed],
+  packed: [OrderStatus.shipped],
+  shipped: [OrderStatus.delivered],
+  delivered: [],
+  cancelled: [],
+};
+
+type OrderFacts = {
+  status: OrderStatus;
+  payments: ReadonlyArray<{ status: PaymentStatus }>;
+  shipment: { bookingStatus: ShipmentBookingStatus } | null;
+};
+
+/** Why a move that is normally allowed must wait, or null. */
+function blocker(order: OrderFacts, next: OrderStatus) {
+  if (
+    next === OrderStatus.cancelled &&
+    order.payments.some((payment) => payment.status === PaymentStatus.pending_verification)
+  ) {
+    return new AppError(
+      409,
+      'PAYMENT_AWAITING_REVIEW',
+      'The customer has sent a payment screenshot. Confirm or reject it before cancelling.',
+    );
+  }
+  if (
+    next === OrderStatus.delivered &&
+    order.shipment?.bookingStatus === ShipmentBookingStatus.booked
+  ) {
+    // Marking it by hand would stop the courier check, and a return would never restock.
+    return new AppError(
+      409,
+      'COURIER_CONFIRMS_DELIVERY',
+      'This parcel is with the courier. It is marked delivered when the courier confirms it; use "Check courier status" to update it now.',
+    );
+  }
+  return null;
+}
+
+/** The moves staff can make right now. The admin panel shows exactly these. */
+export function nextStatuses(order: OrderFacts) {
+  return transitions[order.status].filter((next) => !blocker(order, next));
+}
+
+export function assertCanMove(order: OrderFacts, next: OrderStatus) {
+  if (!transitions[order.status].includes(next)) {
+    throw new AppError(
+      409,
+      'INVALID_ORDER_TRANSITION',
+      `Cannot move order from ${order.status} to ${next}`,
+    );
+  }
+  const reason = blocker(order, next);
+  if (reason) throw reason;
+}

@@ -113,5 +113,6 @@ export async function getPaymentInstructions(id: string, owner: CartOwner) {
   if (!currentPayment?.qrConfiguration) {
     throw new AppError(503, 'PAYMENT_CONFIGURATION_UNAVAILABLE', 'Payment instructions are unavailable for this order');
   }
-  return paymentInstructions(order, currentPayment.qrConfiguration);
+  // What this payment asks for: only the advance on a cash-on-delivery order.
+  return paymentInstructions({ orderNumber: order.orderNumber, total: currentPayment.amount }, currentPayment.qrConfiguration);
 }

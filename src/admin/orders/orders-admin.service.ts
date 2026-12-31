@@ -18,21 +18,13 @@ import { changeInventory } from '../../shared/inventory/inventory.service.js';
 import { getPrivateObject } from '../../shared/media/media.service.js';
 import { countOrderForMembership } from '../../shared/customers/order-customer.service.js';
 import { reverseOrderMembership } from '../../shared/membership/membership.service.js';
+import { assertCanMove, nextStatuses } from '../../shared/orders/order-state.js';
 import { bookingInProgress } from '../../shared/shipping/shipping.service.js';
 import { resolvePrDelivery } from '../../shared/shipping/pr-delivery.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { webOrderConfirmedEmail } from '../../shared/email/email-templates.js';
 import type { ListOrdersQuery, RefundOrderBody, UpdateDeliveryBody, UpdateOrderStatusBody } from './orders-admin.schemas.js';
 import * as orderRepository from './orders-admin.repository.js';
-
-const transitions: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
-  pending: [OrderStatus.cancelled],
-  confirmed: [OrderStatus.packed],
-  packed: [OrderStatus.shipped],
-  shipped: [OrderStatus.delivered],
-  delivered: [],
-  cancelled: [],
-};
 
 type OrderState = NonNullable<Awaited<ReturnType<typeof orderRepository.findOrderState>>>;
 
@@ -61,7 +53,7 @@ export async function getPendingPayments(query: ListOrdersQuery) {
 export async function getOrder(id: string) {
   const order = await orderRepository.findOrder(id);
   if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
-  return withPrivateProofUrls(order);
+  return { ...withPrivateProofUrls(order), nextStatuses: nextStatuses(order) };
 }
 
 function withPrivateProofUrls<T extends { id: string; payments: Array<{ id: string; screenshotObjectKey: string | null; screenshotUrl: string | null }> }>(order: T) {
@@ -101,9 +93,7 @@ export async function updateOrderStatus(id: string, input: UpdateOrderStatusBody
       await orderRepository.updateOrderInTransaction(transaction, id, { status: OrderStatus.cancelled });
       return orderRepository.findOrderDetailInTransaction(transaction, id);
     }
-    if (statusChanged && !transitions[order.status].includes(input.status)) {
-      throw new AppError(409, 'INVALID_ORDER_TRANSITION', `Cannot move order from ${order.status} to ${input.status}`);
-    }
+    if (statusChanged) assertCanMove(order, input.status);
     if (!statusChanged && input.trackingRef === undefined) {
       throw new AppError(409, 'ORDER_STATE_UNCHANGED', 'Order status is already set');
     }
