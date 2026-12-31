@@ -117,7 +117,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
   summary.addRow([]);
   section('Buying and stock');
   line('Pieces received from the factory', s.purchases.units, p.purchases.units, WHOLE, `${s.purchases.rejected} pieces rejected at delivery.`);
-  line('Value received from the factory (Rs)', s.purchases.value, p.purchases.value, MONEY, 'Landed cost: factory price plus freight, duty and other costs.');
+  line('Value received from the factory (Rs)', s.purchases.value, p.purchases.value, MONEY, s.purchases.unitsWithoutCost > 0 ? `Landed cost. Leaves out ${s.purchases.unitsWithoutCost} piece(s) with no factory price entered.` : 'Landed cost: factory price plus freight, duty and other costs.');
   line('Paid to suppliers (Rs)', s.purchases.paidToSuppliers, p.purchases.paidToSuppliers, MONEY, 'Supplier payments recorded in Purchasing, less refunds.');
   plain('Pieces in stock now', s.stock.units, WHOLE, 'Today, not at the end of the period. Live and draft products.');
   plain('Stock value at selling price (Rs)', s.stock.retailValue, MONEY);
@@ -221,7 +221,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
     { header: 'Product', key: 'product', width: 26 }, { header: 'Colour', key: 'color', width: 11 }, { header: 'Size', key: 'size', width: 8 }, { header: 'SKU', key: 'sku', width: 22 },
     { header: 'Accepted', key: 'accepted', format: WHOLE, width: 9 }, { header: 'Rejected', key: 'rejected', format: WHOLE, width: 9 }, { header: 'Reject reason', key: 'rejectReason', width: 16 },
     { header: 'Factory price (Rs)', key: 'unitCost', format: MONEY, width: 12 }, { header: 'Landed cost (Rs)', key: 'landedUnitCost', format: MONEY, width: 12, note: 'Factory price plus a share of freight, duty and other costs' }, { header: 'Value (Rs)', key: 'value', format: MONEY, width: 13 },
-  ], data.purchaseLines.map((row) => { const variant = data.variantById.get(row.variantId); return { ...row, at: local(row.at), product: variant?.product.name ?? '', color: variant?.color ?? '', size: variant?.size ?? '', sku: variant?.sku ?? '', unitCost: rupees(row.unitCost), landedUnitCost: rupees(row.landedUnitCost), value: rupees(row.accepted * row.landedUnitCost) }; }));
+  ], data.purchaseLines.map((row) => { const variant = data.variantById.get(row.variantId); return { ...row, at: local(row.at), product: variant?.product.name ?? '', color: variant?.color ?? '', size: variant?.size ?? '', sku: variant?.sku ?? '', unitCost: row.unitCost === null ? null : rupees(row.unitCost), landedUnitCost: row.landedUnitCost === null ? null : rupees(row.landedUnitCost), value: row.landedUnitCost === null ? null : rupees(row.accepted * row.landedUnitCost) }; }));
   table(workbook, 'Supplier payments', [
     { header: 'Paid on', key: 'at', format: DATE, width: 12 }, { header: 'Supplier', key: 'supplier', width: 20 }, { header: 'Purchase order', key: 'poNumber', width: 14 }, { header: 'Type', key: 'kind', width: 10 },
     { header: 'Method', key: 'method', width: 14 }, { header: 'Amount (Rs)', key: 'amount', format: MONEY, width: 14 }, { header: 'Reference', key: 'reference', width: 16 }, { header: 'Notes', key: 'notes', width: 30 },

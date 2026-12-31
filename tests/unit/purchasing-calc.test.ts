@@ -70,3 +70,16 @@ test('document numbers are zero padded', () => {
   assert.equal(documentNumber('PO', 7), 'PO-0007');
   assert.equal(documentNumber('GRN', 12345), 'GRN-12345');
 });
+
+test('a line with no cost is left out of the money and flagged, never treated as free', () => {
+  const lines = [item({ id: 'a', orderedQty: 10, unitCost: null }), item({ id: 'b', orderedQty: 30, unitCost: '300.00' })];
+  const before = orderFigures(order(lines, { freightCost: '400.00' }));
+  assert.equal(before.totals.unpricedQty, 10);
+  assert.equal(before.totals.goodsValue, '9000.00');
+  assert.equal(before.costMissing, false);
+  // Freight is shared by unit, so the priced line does not carry the other line's share.
+  assert.deepEqual(before.items.map((line) => line.landedUnitCost), [null, '310.00']);
+  lines[0]!.receipts = [delivery(10)];
+  assert.equal(orderFigures(order(lines)).costMissing, true);
+  assert.equal(orderFigures(order(lines, { status: 'cancelled' })).costMissing, false);
+});

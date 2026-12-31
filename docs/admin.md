@@ -224,7 +224,7 @@ GET /api/v1/admin/reports/export?from=2026-12-01&to=2026-12-21   the same period
 `from` and `to` are Nepal calendar days, `from <= to`, at most 1100 days. Code in `src/admin/reports/`: `report.data.ts` reads the period, `report.service.ts` works out the figures, `report.workbook.ts` writes the Excel file.
 
 - **Sales** are counted the way the dashboard counts them (delivery left out), with one difference: a website order counts in full (goods after discounts, delivery left out) on the day its first payment was verified, so a COD order counts its whole value, not just the advance. Orders cancelled since are left out. POS sales count when rung up; PR giveaways are not sales and are listed apart, at cost.
-- **Cost** of a piece is the average landed cost (factory price plus freight, duty and other costs, spread by value) of the non-voided deliveries received before the period ends; without one, the variant's `costPrice`; without that, "missing". Missing-cost sales are left out of profit, and `summary.costCoverage` says what share of sales had a cost.
+- **Cost** of a piece is the average landed cost (factory price plus freight, duty and other costs, spread by value) of the non-voided deliveries received before the period ends; a delivery with no unit cost entered is skipped; without one, the variant's `costPrice`; without that, "missing". Missing-cost sales are left out of profit, and `summary.costCoverage` says what share of sales had a cost.
 - **Comparison**: the JSON carries `previousPeriod` with its summary. A month from the 1st is compared with the same days of the month before, a year from 1 January with the same dates a year before, anything else with the same number of days just before.
 - **Stock** at the start and end of the period is worked back from today's stock and the inventory log. Days of stock left = stock now ÷ pieces sold per day in the period; under 14 days is "running out"; the reorder hint is the pieces needed for 60 days at that pace.
 - The chart series is per day up to 92 days, per month beyond.
@@ -572,7 +572,7 @@ GET    /suppliers                     with orders, billed, paid, balance
 POST   /suppliers  PUT|DELETE /suppliers/:id   (delete only without history; otherwise set isActive=false)
 GET    /suppliers/:id
 GET    /orders?status=open|draft|…&supplierId=&search=&page=&limit=
-POST   /orders                        { supplierId, orderDate, expectedDate?, freightCost, dutyCost, otherCost, items[{variantId, orderedQty, unitCost}], place? }
+POST   /orders                        { supplierId, orderDate, expectedDate?, freightCost, dutyCost, otherCost, items[{variantId, orderedQty, unitCost?}], place? }  unitCost left out or null = not known yet
 GET    /orders/:id   PUT /orders/:id  (not when closed/cancelled; lines with deliveries cannot be removed)
 DELETE /orders/:id                    untouched drafts only
 POST   /orders/:id/place | /close {reason} | /reopen | /cancel (cancel only with no deliveries)

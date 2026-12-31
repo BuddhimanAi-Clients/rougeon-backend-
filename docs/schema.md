@@ -572,12 +572,12 @@ Tracks stock bought from factories. Stock still lives only on `product_variants.
 |---|---|
 | `suppliers` | Factories and wholesalers. `isActive=false` keeps history but blocks new orders. |
 | `purchase_orders` | `poNumber` (`PO-0001`), supplier, `status` (`draft`, `ordered`, `partially_received`, `received`, `closed`, `cancelled`), order/expected dates, `freightCost`, `dutyCost`, `otherCost`, factory reference. |
-| `purchase_order_items` | One per variant per order: `orderedQty`, `unitCost`. Unique `(purchaseOrderId, variantId)`. |
+| `purchase_order_items` | One per variant per order: `orderedQty`, `unitCost` (null until entered; not the same as 0). Unique `(purchaseOrderId, variantId)`. |
 | `goods_receipts` / `goods_receipt_items` | One delivery (`GRN-0001`). Per line `acceptedQty` (added to stock, inventory reason `purchase_receipt`) and `rejectedQty` (held aside, never in stock). `voidedAt` marks a delivery entered by mistake; its accepted units are taken back out. |
 | `supplier_returns` / `supplier_return_items` | Units sent back (`RTV-0001`). `source=rejected` (held units, no stock change) or `source=stock` (taken out of stock, reason `supplier_return`). `resolution`: `pending`, `replacement`, `credit`, `written_off`. `cancelledAt` puts stock back. |
 | `supplier_payments` | `kind` `payment` (we paid) or `refund` (they paid back), method, date, optional order. |
 
-Derived figures (not stored): per line, outstanding = ordered − (accepted − stock returns that are pending or being replaced); billed = (accepted − stock returns replaced or credited) × unit cost, plus extra costs once anything has arrived; supplier balance = billed − payments + refunds. Order status moves between `ordered`, `partially_received` and `received` from these figures; `draft`, `closed` and `cancelled` are set by the admin.
+Derived figures (not stored): per line, outstanding = ordered − (accepted − stock returns that are pending or being replaced); billed = (accepted − stock returns replaced or credited) × unit cost, plus extra costs once anything has arrived; supplier balance = billed − payments + refunds. Lines with no unit cost add nothing to these totals, and `costMissing` marks an order or supplier whose balance is therefore incomplete. Order status moves between `ordered`, `partially_received` and `received` from these figures; `draft`, `closed` and `cancelled` are set by the admin.
 
 ---
 

@@ -104,13 +104,16 @@ async function receivedCosts(until: Date) {
       otherCost: order.otherCost,
       items: order.items.map((item) => ({ id: item.id, orderedQty: item.orderedQty, unitCost: item.unitCost, receipts: [], returns: [] })),
     });
-    const landed = new Map(figures.items.map((item) => [item.id, toPaisa(item.landedUnitCost)]));
+    const landed = new Map(figures.items.map((item) => [item.id, item.landedUnitCost === null ? null : toPaisa(item.landedUnitCost)]));
     for (const item of order.items) {
+      const cost = landed.get(item.id) ?? null;
+      // No cost entered: the variant falls back to its typed cost price, or counts as missing.
+      if (cost === null) continue;
       for (const entry of item.receiptItems) {
         if (entry.receipt.voidedAt || entry.receipt.receivedAt >= until || entry.acceptedQty <= 0) continue;
         const current = totals.get(item.variantId) ?? { units: 0, paisa: 0 };
         current.units += entry.acceptedQty;
-        current.paisa += entry.acceptedQty * (landed.get(item.id) ?? toPaisa(item.unitCost));
+        current.paisa += entry.acceptedQty * cost;
         totals.set(item.variantId, current);
       }
     }
@@ -250,13 +253,13 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
     during.set(log.variantId, row);
   }
 
-  const purchaseLines: Array<{ at: Date; receiptNumber: string; poNumber: string; supplierId: string; variantId: string; accepted: number; rejected: number; rejectReason: string; unitCost: number; landedUnitCost: number }> = [];
+  const purchaseLines: Array<{ at: Date; receiptNumber: string; poNumber: string; supplierId: string; variantId: string; accepted: number; rejected: number; rejectReason: string; unitCost: number | null; landedUnitCost: number | null }> = [];
   for (const order of purchasing.orders) {
     const figures = orderFigures({ status: order.status, freightCost: order.freightCost, dutyCost: order.dutyCost, otherCost: order.otherCost, items: order.items.map((item) => ({ id: item.id, orderedQty: item.orderedQty, unitCost: item.unitCost, receipts: [], returns: [] })) });
-    const landed = new Map(figures.items.map((item) => [item.id, toPaisa(item.landedUnitCost)]));
+    const landed = new Map(figures.items.map((item) => [item.id, item.landedUnitCost === null ? null : toPaisa(item.landedUnitCost)]));
     for (const item of order.items) for (const entry of item.receiptItems) {
       if (entry.receipt.voidedAt || entry.receipt.receivedAt < start || entry.receipt.receivedAt >= end) continue;
-      purchaseLines.push({ at: entry.receipt.receivedAt, receiptNumber: entry.receipt.receiptNumber, poNumber: order.poNumber, supplierId: order.supplierId, variantId: item.variantId, accepted: entry.acceptedQty, rejected: entry.rejectedQty, rejectReason: entry.rejectReason ?? '', unitCost: toPaisa(item.unitCost), landedUnitCost: landed.get(item.id) ?? toPaisa(item.unitCost) });
+      purchaseLines.push({ at: entry.receipt.receivedAt, receiptNumber: entry.receipt.receiptNumber, poNumber: order.poNumber, supplierId: order.supplierId, variantId: item.variantId, accepted: entry.acceptedQty, rejected: entry.rejectedQty, rejectReason: entry.rejectReason ?? '', unitCost: item.unitCost === null ? null : toPaisa(item.unitCost), landedUnitCost: landed.get(item.id) ?? null });
     }
   }
   const supplierNames = purchaseLines.length ? new Map((await prisma.supplier.findMany({ select: { id: true, name: true } })).map((supplier) => [supplier.id, supplier.name])) : new Map<string, string>();

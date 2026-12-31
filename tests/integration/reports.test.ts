@@ -60,6 +60,9 @@ before(async () => {
   const supplier = await prisma.supplier.create({ data: { name: 'Test Factory' } });
   const order = await prisma.purchaseOrder.create({ data: { poNumber: 'PO-1', supplierId: supplier.id, status: PurchaseOrderStatus.received, orderDate: new Date(), freightCost: '400.00', items: { create: [{ variantId: blackL!.id, orderedQty: 4, unitCost: '1000.00' }] } }, include: { items: true } });
   await prisma.goodsReceipt.create({ data: { receiptNumber: 'GRN-1', purchaseOrderId: order.id, receivedAt: new Date(), items: { create: [{ purchaseOrderItemId: order.items[0]!.id, acceptedQty: 4, rejectedQty: 1 }] } } });
+  // Black M was delivered with no cost entered: its typed cost price still counts.
+  const unpriced = await prisma.purchaseOrder.create({ data: { poNumber: 'PO-2', supplierId: supplier.id, status: PurchaseOrderStatus.received, orderDate: new Date(), items: { create: [{ variantId: blackM!.id, orderedQty: 3 }] } }, include: { items: true } });
+  await prisma.goodsReceipt.create({ data: { receiptNumber: 'GRN-2', purchaseOrderId: unpriced.id, receivedAt: new Date(), items: { create: [{ purchaseOrderItemId: unpriced.items[0]!.id, acceptedQty: 3, rejectedQty: 0 }] } } });
 
   // POS: two Black M with a Rs 400 till discount, and a White M given away for PR.
   await prisma.posSale.create({ data: { saleNumber: 'POS-1', staffId: admin.id, cashierName: 'Asha', subtotal: '4000.00', manualDiscountKind: 'discount', manualDiscountPercent: '10.00', manualDiscountAmount: '400.00', total: '3600.00', paymentMethod: 'cash', cashAmount: '3600.00', items: { create: [item(blackM!, 2)] } } });
@@ -92,9 +95,10 @@ test('the report adds up sales, profit, discounts and giveaways', async () => {
   assert.equal(summary.shippingCharged, 150);
   assert.deepEqual(summary.discounts, { offers: 0, member: 200, manual: 400, total: 600 });
   assert.deepEqual(summary.giveaways, { tickets: 1, units: 1, retailValue: 2000, cost: 900, deliveryFee: 0 });
-  assert.equal(summary.purchases.units, 4);
+  assert.equal(summary.purchases.units, 7);
   assert.equal(summary.purchases.rejected, 1);
   assert.equal(summary.purchases.value, 4400);
+  assert.equal(summary.purchases.unitsWithoutCost, 3);
   assert.equal(summary.cancelled.count, 1);
   assert.equal(data.payments.find((row: { label: string }) => row.label === 'POS cash').amount, 3600);
   assert.equal(data.payments.find((row: { label: string }) => row.label === 'Website QR (prepaid)').amount, 1950);

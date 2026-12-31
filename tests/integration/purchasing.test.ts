@@ -204,3 +204,40 @@ test('drafts can be deleted, untouched orders cancelled, and returns without an 
   const catalog = await ok('/admin/purchasing/catalog?search=hood');
   assert.equal(catalog[0].variants.find((variant: any) => variant.id === medium).lastUnitCost, '500.00');
 });
+
+test('the unit cost can be left out and added later', async () => {
+  const supplier = await ok('/admin/purchasing/suppliers', { method: 'POST', body: { name: 'Quiet Price Mills' } }, 201);
+  const supplierRow = async () => (await ok('/admin/purchasing/suppliers')).find((row: any) => row.id === supplier.id);
+  const body = { supplierId: supplier.id, orderDate: '2026-12-20' };
+  assert.equal((await api('/admin/purchasing/orders', { method: 'POST', body: { ...body, items: [{ variantId: medium, orderedQty: 4, unitCost: -1 }] } })).status, 400);
+  let order = await ok('/admin/purchasing/orders', { method: 'POST', body: { ...body, place: true, items: [{ variantId: medium, orderedQty: 4 }, { variantId: large, orderedQty: 1, unitCost: 0 }] } }, 201);
+  assert.equal(line(order, medium).unitCost, null);
+  assert.equal(line(order, large).unitCost, '0.00', 'free is not the same as unknown');
+  assert.equal(order.totals.unpricedQty, 4);
+
+  // Goods still go into stock, and an advance is not shown as money the supplier owes.
+  const before = await stock(medium);
+  order = await ok(`/admin/purchasing/orders/${order.id}/receipts`, { method: 'POST', body: { lines: [{ purchaseOrderItemId: line(order, medium).id, acceptedQty: 4 }] } }, 201);
+  assert.equal(await stock(medium), before + 4);
+  assert.equal(order.costMissing, true);
+  const credit = (await ok('/admin/purchasing/overview')).creditWithSuppliers;
+  await ok('/admin/purchasing/payments', { method: 'POST', body: { supplierId: supplier.id, purchaseOrderId: order.id, amount: 1000, method: 'cash', paidAt: '2026-12-20' } }, 201);
+  const overview = await ok('/admin/purchasing/overview');
+  assert.equal(overview.creditWithSuppliers, credit);
+  assert.equal(overview.costMissing, true);
+  assert.equal((await supplierRow()).costMissing, true);
+
+  // The picker keeps suggesting the last cost that was really entered.
+  const catalog = await ok('/admin/purchasing/catalog?search=hood');
+  assert.equal(catalog[0].variants.find((variant: any) => variant.id === medium).lastUnitCost, '500.00');
+
+  const sentBack = await ok('/admin/purchasing/returns', { method: 'POST', body: { supplierId: supplier.id, purchaseOrderId: order.id, source: 'stock', reason: 'defective', lines: [{ purchaseOrderItemId: line(order, medium).id, qty: 1 }] } }, 201);
+  assert.equal(sentBack.value, null);
+
+  // Adding the cost later settles every figure.
+  order = await ok(`/admin/purchasing/orders/${order.id}`, { method: 'PUT', body: { ...body, items: [{ variantId: medium, orderedQty: 4, unitCost: '600' }, { variantId: large, orderedQty: 1, unitCost: 0 }] } });
+  assert.equal(order.costMissing, false);
+  assert.equal(order.balance, '1400.00');
+  assert.equal(order.returns[0].value, '600.00');
+  assert.equal((await supplierRow()).costMissing, false);
+});

@@ -95,7 +95,7 @@ export function deleteOrder(id: string) {
 export function deleteOrderItems(transaction: Prisma.TransactionClient, ids: string[]) {
   return transaction.purchaseOrderItem.deleteMany({ where: { id: { in: ids } } });
 }
-export function upsertOrderItem(transaction: Prisma.TransactionClient, purchaseOrderId: string, item: { variantId: string; orderedQty: number; unitCost: string }) {
+export function upsertOrderItem(transaction: Prisma.TransactionClient, purchaseOrderId: string, item: { variantId: string; orderedQty: number; unitCost: string | null }) {
   return transaction.purchaseOrderItem.upsert({
     where: { purchaseOrderId_variantId: { purchaseOrderId, variantId: item.variantId } },
     create: { purchaseOrderId, ...item },
@@ -104,6 +104,11 @@ export function upsertOrderItem(transaction: Prisma.TransactionClient, purchaseO
 }
 export function findVariants(ids: string[], db: Db = prisma) {
   return db.productVariant.findMany({ where: { id: { in: ids } }, select: { id: true, archivedAt: true } });
+}
+
+/** Units sent back before the cost was known take it once it is entered. */
+export function fillReturnCosts(transaction: Prisma.TransactionClient, purchaseOrderItemId: string, unitCost: string) {
+  return transaction.supplierReturnItem.updateMany({ where: { purchaseOrderItemId, unitCost: null }, data: { unitCost } });
 }
 
 /* Deliveries */
@@ -217,7 +222,7 @@ export async function lastUnitCosts(variantIds: string[]) {
   const rows = await prisma.$queryRaw<Array<{ variantId: string; unitCost: Prisma.Decimal }>>(Prisma.sql`
     SELECT DISTINCT ON (poi."variantId") poi."variantId", poi."unitCost"
     FROM "purchase_order_items" poi JOIN "purchase_orders" po ON po."id" = poi."purchaseOrderId"
-    WHERE poi."variantId" IN (${Prisma.join(variantIds)}) AND po."status" <> 'cancelled'::"PurchaseOrderStatus"
+    WHERE poi."variantId" IN (${Prisma.join(variantIds)}) AND po."status" <> 'cancelled'::"PurchaseOrderStatus" AND poi."unitCost" IS NOT NULL
     ORDER BY poi."variantId", po."orderDate" DESC, po."createdAt" DESC
   `);
   return new Map(rows.map((row) => [row.variantId, row.unitCost.toFixed(2)]));

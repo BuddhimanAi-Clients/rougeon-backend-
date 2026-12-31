@@ -4,7 +4,7 @@ import { envVariables } from '../../configs/env.config.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { paginatedResult } from '../../shared/http/pagination.js';
 import { changeInventory } from '../../shared/inventory/inventory.service.js';
-import { derivedStatus, documentNumber, fromPaisa, itemFigures, orderFigures, toPaisa, type ItemFacts, type OrderFacts } from './purchasing.calc.js';
+import { costPaisa, derivedStatus, documentNumber, fromPaisa, itemFigures, orderFigures, toPaisa, type ItemFacts, type OrderFacts } from './purchasing.calc.js';
 import type {
   CatalogQuery, OrdersQuery, PaymentBody, PaymentsQuery, PurchaseOrderBody, ReceiptBody, ResolutionBody, ReturnBody, ReturnsQuery, SupplierBody,
 } from './purchasing.schemas.js';
@@ -40,6 +40,12 @@ const isoDate = (value: Date | null) => (value ? value.toISOString().slice(0, 10
 
 function paidPaisa(payments: Array<{ kind: string; amount: { toString(): string } }>) {
   return payments.reduce((sum, payment) => sum + (payment.kind === 'refund' ? -1 : 1) * toPaisa(payment.amount), 0);
+}
+
+/** What returned units are worth, or null when a cost is not known. */
+function returnValue(items: Array<{ qty: number; unitCost: Prisma.Decimal | null }>) {
+  if (items.some((line) => line.unitCost === null)) return null;
+  return fromPaisa(items.reduce((sum, line) => sum + line.qty * costPaisa(line.unitCost), 0));
 }
 
 type ImageSource = { images: Prisma.JsonValue; media: Array<{ publicUrl: string; color: string | null }> };
@@ -90,11 +96,12 @@ function orderDetail(order: OrderDetailRow) {
     cancelledAt: order.cancelledAt,
     paid: fromPaisa(paid),
     balance: fromPaisa(figures.billedPaisa - paid),
+    costMissing: figures.costMissing,
     items: order.items.map((item) => ({
       ...byItem.get(item.id)!,
       id: item.id,
       variantId: item.variantId,
-      unitCost: item.unitCost.toFixed(2),
+      unitCost: item.unitCost?.toFixed(2) ?? null,
       variant: {
         id: item.variant.id, sku: item.variant.sku, size: item.variant.size, color: item.variant.color, price: item.variant.price.toFixed(2),
         stockQty: item.variant.stockQty, archivedAt: item.variant.archivedAt,
@@ -108,7 +115,7 @@ function orderDetail(order: OrderDetailRow) {
     })),
     returns: order.returns.map((entry) => ({
       ...entry,
-      value: fromPaisa(entry.items.reduce((sum, line) => sum + line.qty * toPaisa(line.unitCost), 0)),
+      value: returnValue(entry.items),
       items: entry.items.map((line) => ({ ...line, line: line.purchaseOrderItemId ? describeLine(line.purchaseOrderItemId) : null })),
     })),
     payments: order.payments,
@@ -136,26 +143,37 @@ async function requireActiveSupplier(id: string, db?: Transaction) {
 
 /* Suppliers */
 
+type SupplierBalance = { billed: number; paid: number; costMissing: boolean };
+
 async function supplierBalances(supplierId?: string) {
   const [orders, payments, loose] = await Promise.all([
     repository.allOrders(supplierId ? { supplierId } : {}),
     repository.allPayments(supplierId),
     repository.looseReturns(supplierId),
   ]);
-  const balances = new Map<string, { billed: number; paid: number }>();
-  const entry = (id: string) => balances.get(id) ?? balances.set(id, { billed: 0, paid: 0 }).get(id)!;
-  for (const order of orders) entry(order.supplierId).billed += orderFigures(orderFacts(order)).billedPaisa;
+  const balances = new Map<string, SupplierBalance>();
+  const entry = (id: string) => balances.get(id) ?? balances.set(id, { billed: 0, paid: 0, costMissing: false }).get(id)!;
+  for (const order of orders) {
+    const figures = orderFigures(orderFacts(order));
+    const balance = entry(order.supplierId);
+    balance.billed += figures.billedPaisa;
+    if (figures.costMissing) balance.costMissing = true;
+  }
   for (const line of loose) {
-    if (line.supplierReturn.resolution === 'replacement' || line.supplierReturn.resolution === 'credit') entry(line.supplierReturn.supplierId).billed -= line.qty * toPaisa(line.unitCost);
+    if (line.supplierReturn.resolution !== 'replacement' && line.supplierReturn.resolution !== 'credit') continue;
+    const balance = entry(line.supplierReturn.supplierId);
+    balance.billed -= line.qty * costPaisa(line.unitCost);
+    if (line.unitCost === null) balance.costMissing = true;
   }
   for (const payment of payments) entry(payment.supplierId).paid += (payment.kind === 'refund' ? -1 : 1) * toPaisa(payment.amount);
   return { balances, orders };
 }
 
-const money = (balance: { billed: number; paid: number } | undefined) => ({
+const money = (balance: SupplierBalance | undefined) => ({
   billed: fromPaisa(balance?.billed ?? 0),
   paid: fromPaisa(balance?.paid ?? 0),
   balance: fromPaisa((balance?.billed ?? 0) - (balance?.paid ?? 0)),
+  costMissing: balance?.costMissing ?? false,
 });
 
 export async function listSuppliers() {
@@ -274,7 +292,10 @@ export async function updateOrder(id: string, input: PurchaseOrderBody) {
     }
     await checkNewVariants(transaction, input.items.map((item) => item.variantId), new Set(existing.keys()));
     if (removed.length > 0) await repository.deleteOrderItems(transaction, removed.map((item) => item.id));
-    for (const item of input.items) await repository.upsertOrderItem(transaction, id, item);
+    for (const item of input.items) {
+      const saved = await repository.upsertOrderItem(transaction, id, item);
+      if (item.unitCost !== null) await repository.fillReturnCosts(transaction, saved.id, item.unitCost);
+    }
     const placing = input.place && order.status === 'draft';
     await repository.updateOrder(transaction, id, { ...orderHeader(input), ...(placing ? { status: 'ordered', placedAt: new Date() } : {}) });
     await syncStatus(transaction, id);
@@ -408,7 +429,7 @@ export async function voidReceipt(receiptId: string, reason: string) {
 function returnResponse(entry: NonNullable<Awaited<ReturnType<typeof repository.findReturn>>>) {
   return {
     ...entry,
-    value: fromPaisa(entry.items.reduce((sum, line) => sum + line.qty * toPaisa(line.unitCost), 0)),
+    value: returnValue(entry.items),
     items: entry.items.map(({ variant, ...line }) => ({
       ...line,
       variant: { id: variant.id, sku: variant.sku, size: variant.size, color: variant.color, product: { id: variant.product.id, name: variant.product.name }, imageUrl: variantImage(variant.product, variant.color) },
@@ -428,7 +449,7 @@ export async function listReturns(query: ReturnsQuery) {
 export async function createReturn(input: ReturnBody, adminId: string) {
   const id = await repository.runTransaction(async (transaction) => {
     await requireActiveSupplier(input.supplierId, transaction);
-    let lines: Array<{ variantId: string; purchaseOrderItemId: string | null; qty: number; unitCost: string }>;
+    let lines: Array<{ variantId: string; purchaseOrderItemId: string | null; qty: number; unitCost: string | null }>;
     if (input.purchaseOrderId) {
       const order = await requireOrder(input.purchaseOrderId, transaction);
       if (order.supplierId !== input.supplierId) throw new AppError(422, 'SUPPLIER_MISMATCH', 'This order belongs to another supplier');
@@ -444,13 +465,13 @@ export async function createReturn(input: ReturnBody, adminId: string) {
         if (input.source === 'rejected' && line.qty > figures.heldRejectedQty) {
           throw new AppError(422, 'NOT_ENOUGH_REJECTED', `Only ${figures.heldRejectedQty} rejected unit(s) of ${item.variant.sku} are waiting to go back`);
         }
-        return { variantId: item.variantId, purchaseOrderItemId: item.id, qty: line.qty, unitCost: item.unitCost.toFixed(2) };
+        return { variantId: item.variantId, purchaseOrderItemId: item.id, qty: line.qty, unitCost: item.unitCost?.toFixed(2) ?? null };
       });
     } else {
       const ids = input.lines.map((line) => line.variantId!);
       if (new Set(ids).size !== ids.length) throw new AppError(422, 'DUPLICATE_LINE', 'Each variant can appear only once');
       if ((await repository.findVariants(ids, transaction)).length !== ids.length) throw new AppError(422, 'VARIANT_NOT_FOUND', 'One of the chosen variants no longer exists');
-      lines = input.lines.map((line) => ({ variantId: line.variantId!, purchaseOrderItemId: null, qty: line.qty, unitCost: line.unitCost ?? '0.00' }));
+      lines = input.lines.map((line) => ({ variantId: line.variantId!, purchaseOrderItemId: null, qty: line.qty, unitCost: line.unitCost }));
     }
     const sequence = await repository.nextSequence(transaction, 'supplier_returns', 'returnNumber');
     const created = await repository.createReturn(transaction, {
@@ -571,7 +592,7 @@ export async function overview() {
         if (entry.receipt.voidedAt) continue;
         const when = toZonedTime(entry.receipt.receivedAt, envVariables.BUSINESS_TIMEZONE);
         if (when.getFullYear() !== year) continue;
-        const value = entry.acceptedQty * toPaisa(item.unitCost);
+        const value = entry.acceptedQty * costPaisa(item.unitCost);
         months[when.getMonth()]!.value += value;
         months[when.getMonth()]!.units += entry.acceptedQty;
         purchasedThisYear += value;
@@ -581,12 +602,13 @@ export async function overview() {
   }
   const summaries = orders.map((order) => ({ order, summary: orderSummary(order, today) }));
   const open = summaries.filter(({ order }) => isOpen(order.status));
-  const valueOnOrder = open.reduce((sum, { order }) => sum + orderFigures(orderFacts(order)).items.reduce((total, item, index) => total + item.outstandingQty * toPaisa(order.items[index]!.unitCost), 0), 0);
+  const valueOnOrder = open.reduce((sum, { order }) => sum + orderFigures(orderFacts(order)).items.reduce((total, item, index) => total + item.outstandingQty * costPaisa(order.items[index]!.unitCost), 0), 0);
   let owed = 0;
   let credit = 0;
   for (const balance of balances.values()) {
     const net = balance.billed - balance.paid;
-    if (net > 0) owed += net; else credit -= net;
+    // An advance is not credit while the goods it paid for have no cost entered.
+    if (net > 0) owed += net; else if (!balance.costMissing) credit -= net;
   }
   const scorecard = suppliers.map((supplier) => {
     const own = summaries.filter(({ order }) => order.supplierId === supplier.id && order.status !== 'cancelled' && order.status !== 'draft');
@@ -620,6 +642,7 @@ export async function overview() {
     overdueOrders: open.filter(({ summary }) => summary.overdue).map(({ summary }) => summary),
     owedToSuppliers: fromPaisa(owed),
     creditWithSuppliers: fromPaisa(credit),
+    costMissing: [...balances.values()].some((balance) => balance.costMissing),
     rejectedAwaitingReturn: summaries.reduce((sum, { order, summary }) => sum + (order.status === 'cancelled' ? 0 : summary.totals.heldRejectedQty), 0),
     pendingReturns,
     suppliers: scorecard,

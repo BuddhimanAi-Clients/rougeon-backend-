@@ -204,7 +204,8 @@ export function computeReport(data: PeriodData) {
   const purchases = {
     units: sum(data.purchaseLines, (line) => line.accepted),
     rejected: sum(data.purchaseLines, (line) => line.rejected),
-    value: rupees(sum(data.purchaseLines, (line) => line.accepted * line.landedUnitCost)),
+    value: rupees(sum(data.purchaseLines, (line) => line.accepted * (line.landedUnitCost ?? 0))),
+    unitsWithoutCost: sum(data.purchaseLines.filter((line) => line.landedUnitCost === null), (line) => line.accepted),
     paidToSuppliers: rupees(sum(data.supplierPayments, (payment) => (payment.kind === 'refund' ? -payment.amount : payment.amount))),
   };
   const liveVariants = variants.filter((variant) => variant.status !== 'archived');

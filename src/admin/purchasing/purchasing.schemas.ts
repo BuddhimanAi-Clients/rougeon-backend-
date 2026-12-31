@@ -9,6 +9,8 @@ const money = z.union([z.number(), z.string().trim()])
   .refine((value) => Number.isFinite(value) && value >= 0 && value <= 9_999_999_999.99, 'Must be an amount from 0')
   .transform((value) => value.toFixed(2));
 const positiveMoney = money.refine((value) => Number(value) > 0, 'Must be more than 0');
+/** Left out, null or blank means the cost is not known yet, which is different from 0 (free). */
+const optionalMoney = z.literal('').transform(() => null).or(money).nullish().transform((value) => value ?? null);
 const quantity = z.number().int().min(0).max(1_000_000);
 const date = z.iso.date();
 const moment = z.iso.datetime({ offset: true }).optional();
@@ -35,7 +37,7 @@ export const purchaseOrderBodySchema = z
     dutyCost: money.default('0.00'),
     otherCost: money.default('0.00'),
     notes: optionalText(2000),
-    items: z.array(z.object({ variantId: id, orderedQty: quantity.min(1), unitCost: money })).min(1).max(500),
+    items: z.array(z.object({ variantId: id, orderedQty: quantity.min(1), unitCost: optionalMoney })).min(1).max(500),
     /** Create the order straight as placed with the factory. */
     place: z.boolean().default(false),
   })
@@ -82,7 +84,7 @@ export const returnBodySchema = z
       purchaseOrderItemId: id.optional(),
       variantId: id.optional(),
       qty: quantity.min(1),
-      unitCost: money.optional(),
+      unitCost: optionalMoney,
     })).min(1).max(500),
   })
   .refine((value) => value.source !== 'rejected' || value.purchaseOrderId, { message: 'Rejected units are returned against their purchase order', path: ['purchaseOrderId'] })
