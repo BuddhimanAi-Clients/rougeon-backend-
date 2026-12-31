@@ -619,3 +619,11 @@ Body of a past sale: `date` (YYYY-MM-DD) and `time` (HH:mm) on the shop's clock,
   (stock corrected or first entered after the sale), `POSSIBLE_DUPLICATE` (same items already sold that day), `OLD_DATE`
   (over 30 days).
 - The same `requestId` returns the sale already saved. No receipt email is sent.
+
+## Order status rules
+
+`GET /orders/:id` returns `nextStatuses`: the moves staff can make right now (`src/shared/orders/order-state.ts`).
+
+- `409 PAYMENT_AWAITING_REVIEW`: an order cannot be cancelled while a payment screenshot waits for review.
+- `409 COURIER_CONFIRMS_DELIVERY`: a parcel booked with NCM is marked delivered only by NCM, so that a return still restocks.
+- `403 ORIGIN_NOT_ALLOWED`: a write sent by a browser from a site that is not in `CORS_ORIGINS`.

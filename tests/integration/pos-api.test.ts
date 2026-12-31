@@ -14,6 +14,8 @@ import { quoteMembership } from '../../src/shared/membership/membership.service.
 let server: Server;
 let baseUrl: string;
 let sequence = 0;
+/** Yesterday, so the sale still counts as a recent offline sale. */
+const soldAt = (minutes: number) => new Date(Date.now() - 24 * 60 * 60 * 1000 + minutes * 60 * 1000).toISOString();
 
 type ApiResult = { status: number; body: any; cookie?: string };
 
@@ -333,7 +335,7 @@ test('complete POS API contract', async (context) => {
     assert.equal(live.body.error.code, 'POS_SALE_VARIANT_NOT_FOUND');
     const offline = await api('/api/v1/pos/sync', {
       method: 'POST', cookie: cashier.cookie,
-      body: { sales: [{ clientSaleId: '20000000-0000-4000-8000-0000000000aa', occurredAt: '2026-08-20T07:00:00.000Z', items: [{ variantId, qty: 1 }], paymentMethod: 'cash' }] },
+      body: { sales: [{ clientSaleId: '20000000-0000-4000-8000-0000000000aa', occurredAt: soldAt(7), items: [{ variantId, qty: 1 }], paymentMethod: 'cash' }] },
     });
     assert.equal(offline.status, 200);
     assert.equal(offline.body.data.results[0].status, 'synced');
@@ -394,7 +396,7 @@ test('complete POS API contract', async (context) => {
       sales: [
         {
           clientSaleId: '20000000-0000-4000-8000-000000000001',
-          occurredAt: '2026-08-20T08:15:00.000Z',
+          occurredAt: soldAt(8),
           items: [{ variantId: activeVariant.id, qty: 3 }],
           paymentMethod: 'qr',
         },
@@ -505,7 +507,7 @@ test('complete POS API contract', async (context) => {
       sales: [
         {
           clientSaleId: '20000000-0000-4000-8000-000000000002',
-          occurredAt: '2026-08-20T08:20:00.000Z',
+          occurredAt: soldAt(9),
           items: [{ variantId: activeVariant.id, qty: 1 }],
           paymentMethod: 'cash',
         },
