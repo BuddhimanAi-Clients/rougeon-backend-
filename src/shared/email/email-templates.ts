@@ -243,6 +243,8 @@ export type WebOrderBill = {
   delivery?: { name: string | null; phone: string | null; fullAddress: string | null; city: string | null };
   // Set when the customer collects the parcel from this courier branch.
   collectBranch?: string | null | undefined;
+  // Collected at the store by the customer or a rider they send.
+  selfPickup?: boolean;
   // False for an order agreed in chat: it cannot be opened on the website.
   placedOnWebsite?: boolean;
 };
@@ -250,7 +252,7 @@ export type WebOrderBill = {
 function webOrderRows(order: WebOrderBill, stage: 'confirmed' | 'delivered') {
   const rows: BillRow[] = [{ label: 'Subtotal', value: formatMoney(order.subtotal) }];
   if (Number(order.merchandiseDiscount.toFixed(2)) > 0) rows.push({ label: `Member discount${order.tierName ? ` (${order.tierName} ${formatPercent(order.membershipDiscountPercent)})` : ''}`, value: `-${formatMoney(order.merchandiseDiscount)}` });
-  rows.push({ label: 'Delivery', value: formatMoney(order.shippingFee) });
+  rows.push(order.selfPickup ? { label: 'Self pickup', value: 'No delivery fee' } : { label: 'Delivery', value: formatMoney(order.shippingFee) });
   rows.push({ label: 'Order total', value: formatMoney(order.total), strong: true }, ...savingsRow(order.items));
   if (order.paymentMethod === 'cod') {
     rows.push({ label: 'Paid in advance by QR', value: formatMoney(order.advancePaymentAmount), muted: true });
@@ -263,6 +265,7 @@ function webOrderRows(order: WebOrderBill, stage: 'confirmed' | 'delivered') {
 
 function deliveryBlock(order: WebOrderBill) {
   const delivery = order.delivery;
+  if (order.selfPickup) return note(`<strong style="letter-spacing:1px;text-transform:uppercase;font-size:11px;color:${MUTED};">Collect from</strong><br>${escapeHtml(envVariables.STORE_NAME)}, ${escapeHtml(envVariables.STORE_ADDRESS)}<br>Come yourself or send a rider.`);
   if (order.collectBranch) {
     const who = [delivery?.name, delivery?.phone].filter((line): line is string => Boolean(line)).map(escapeHtml).join('<br>');
     return note(`<strong style="letter-spacing:1px;text-transform:uppercase;font-size:11px;color:${MUTED};">Collect from</strong><br>Nepal Can Move, ${escapeHtml(order.collectBranch)} branch${who ? `<br>${who}` : ''}<br>The courier will call you when your parcel is ready to collect.`);
@@ -302,6 +305,7 @@ export function webOrderConfirmedEmail(input: { customerName: string; order: Web
     textItems(order.items),
     '',
     textRows(rows),
+    ...(order.selfPickup ? ['', `Collect from: ${envVariables.STORE_NAME}, ${envVariables.STORE_ADDRESS}. Come yourself or send a rider.`] : []),
     ...(order.collectBranch ? ['', `Collect from: Nepal Can Move, ${order.collectBranch} branch. The courier will call you when your parcel is ready.`] : []),
     ...(input.eligibleNetSpend ? ['', `Membership spend this year: ${formatMoney(input.eligibleNetSpend)}`] : []),
   ].join('\n');

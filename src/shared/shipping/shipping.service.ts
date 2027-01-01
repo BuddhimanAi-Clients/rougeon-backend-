@@ -8,6 +8,7 @@ import { reverseOrderMembership } from '../membership/membership.service.js';
 import { changeInventory } from '../inventory/inventory.service.js';
 import { notifyParcel, pushWaitingNotifications } from '../notifications/notification.service.js';
 import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchOrderDetails, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
+import { SELF_PICKUP } from './delivery-types.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
 
@@ -35,12 +36,18 @@ function errorText(error: unknown) {
   return error instanceof Error ? error.message : 'unknown';
 }
 
+/** No delivery was charged for these, and the parcel never goes to the courier. */
+function assertNotPickup(order: { shippingDeliveryType: string }) {
+  if (order.shippingDeliveryType === SELF_PICKUP) throw new AppError(409, 'ORDER_IS_PICKUP', 'The customer collects this order, so it has no courier delivery');
+}
+
 export async function bookNcmShipment(orderId: string, input: BookingInput) {
   if (!ncmConfigured()) throw new AppError(503, 'NCM_NOT_CONFIGURED', 'Nepal Can Move is not configured yet');
   const { order, recipient, shipment } = await repository.runTransaction(async (tx) => {
     if ((await repository.lockOrder(tx, orderId)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     const current = await repository.orderForBooking(tx, orderId);
     if (!current) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    assertNotPickup(current);
     if (current.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
     // "shipped" without a booking was marked by hand; it can still be booked.
     if (current.status !== OrderStatus.packed && current.status !== OrderStatus.shipped) throw new AppError(409, 'ORDER_NOT_PACKED', 'Pack the order before booking delivery');
@@ -126,6 +133,7 @@ export async function linkNcmShipment(orderId: string, carrierOrderId: string) {
     if ((await repository.lockOrder(tx, orderId)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     const current = await repository.orderForBooking(tx, orderId);
     if (!current) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    assertNotPickup(current);
     if (current.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
     if (bookingInProgress(current.shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is already in progress');
     // The parcel may have left before anyone marked it packed.

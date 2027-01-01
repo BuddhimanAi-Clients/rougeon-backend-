@@ -360,7 +360,7 @@ Website orders — guest or logged-in — social orders typed in by an Admin, an
 | shippingDeliveryFee | decimal | courier rate part |
 | shippingPickupFee | decimal | store collection charge part (`NCM_PICKUP_FEE`) |
 | shippingBranch | string, nullable | NCM delivery area chosen at checkout |
-| shippingDeliveryType | string | `Door2Door` (home delivery, default) or `Door2Branch` (customer collects from the courier branch) |
+| shippingDeliveryType | string | `Door2Door` (home delivery, default) `Door2Branch` (customer collects from the courier branch) or `SelfPickup` (social orders: collected at the store, no courier or fee) |
 | total | decimal | |
 | advancePaymentAmount | decimal | amount paid by QR up front (whole total for QR orders, the advance for COD) |
 | codCollectionAmount | decimal | amount the courier collects on delivery (COD) |

@@ -1,18 +1,22 @@
 import { OrderSource } from '@prisma/client';
 import { z } from 'zod';
 import { birthdaySchema } from '../../shared/customers/customer.schemas.js';
-import { DEFAULT_DELIVERY_TYPE, DELIVERY_TYPES } from '../../shared/shipping/delivery-types.js';
+import { DEFAULT_DELIVERY_TYPE, DELIVERY_TYPES, SELF_PICKUP } from '../../shared/shipping/delivery-types.js';
 
 export const SOCIAL_SOURCES = [OrderSource.instagram, OrderSource.facebook, OrderSource.tiktok, OrderSource.whatsapp, OrderSource.phone, OrderSource.other] as const;
 
 const items = z.array(z.object({ variantId: z.string().trim().min(1).max(128), qty: z.number().int().min(1).max(999) }).strict()).min(1, 'Add at least one product').max(50)
   .refine((lines) => new Set(lines.map((line) => line.variantId)).size === lines.length, 'Each colour and size can be listed once');
 const paymentMethod = z.enum(['qr', 'cod']);
-const deliveryType = z.enum(DELIVERY_TYPES).default(DEFAULT_DELIVERY_TYPE);
+const deliveryType = z.enum([...DELIVERY_TYPES, SELF_PICKUP]).default(DEFAULT_DELIVERY_TYPE);
 const branch = z.string().trim().min(1, 'Choose the delivery area').max(120);
 
+// Nobody collects cash for a pickup, so it is paid in full before it is handed over.
+const pickupIsPaid = (order: { deliveryType: string; paymentMethod: string }) => order.deliveryType !== SELF_PICKUP || order.paymentMethod === 'qr';
+const pickupPaidError = { path: ['paymentMethod'], message: 'A pickup order must be paid in full' };
+
 // Without a delivery area the goods are priced and delivery is left open.
-export const socialOrderPreviewBodySchema = z.object({ items, paymentMethod, deliveryType, branch: branch.optional() }).strict();
+export const socialOrderPreviewBodySchema = z.object({ items, paymentMethod, deliveryType, branch: branch.optional() }).strict().refine(pickupIsPaid, pickupPaidError);
 
 export const socialOrderBodySchema = z.object({
   // Made by the browser, so pressing the button again never makes a second order.
@@ -23,11 +27,12 @@ export const socialOrderBodySchema = z.object({
   customer: z.object({
     name: z.string().trim().min(2, 'Enter the customer\'s name').max(120),
     phone: z.string().trim().min(7, 'Enter the customer\'s phone number').max(32),
-    address: z.string().trim().min(5, 'Enter the full address').max(500),
+    address: z.string().trim().min(5, 'Enter the full address').max(500).optional(),
     email: z.email().max(320).optional(),
     birthday: birthdaySchema.optional(),
   }).strict(),
-  branch,
+  // Both are needed for the courier, and left out for a pickup.
+  branch: branch.optional(),
   deliveryType,
   paymentMethod,
   // The Admin has seen the money arrive; the order starts as confirmed.
@@ -38,7 +43,14 @@ export const socialOrderBodySchema = z.object({
   // The total the Admin told the customer. The order stops if it changed.
   expectedTotal: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/),
   bookNow: z.boolean().default(false),
-}).strict();
+}).strict().refine(pickupIsPaid, pickupPaidError).superRefine((order, context) => {
+  if (order.deliveryType === SELF_PICKUP) {
+    if (order.bookNow) context.addIssue({ code: 'custom', path: ['bookNow'], message: 'A pickup order has no courier to book' });
+    return;
+  }
+  if (!order.branch) context.addIssue({ code: 'custom', path: ['branch'], message: 'Choose the delivery area' });
+  if (!order.customer.address) context.addIssue({ code: 'custom', path: ['customer', 'address'], message: 'Enter the full address' });
+});
 
 export type SocialOrderPreviewBody = z.infer<typeof socialOrderPreviewBodySchema>;
 export type SocialOrderBody = z.infer<typeof socialOrderBodySchema>;

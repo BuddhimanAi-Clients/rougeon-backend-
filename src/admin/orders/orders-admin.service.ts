@@ -20,6 +20,7 @@ import { countOrderForMembership } from '../../shared/customers/order-customer.s
 import { reverseOrderMembership } from '../../shared/membership/membership.service.js';
 import { assertCanMove, nextStatuses } from '../../shared/orders/order-state.js';
 import { bookingInProgress } from '../../shared/shipping/shipping.service.js';
+import { SELF_PICKUP } from '../../shared/shipping/delivery-types.js';
 import { resolvePrDelivery } from '../../shared/shipping/pr-delivery.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { webOrderConfirmedEmail } from '../../shared/email/email-templates.js';
@@ -222,6 +223,7 @@ async function verifyPaymentInTransaction(transaction: Prisma.TransactionClient,
         codCollectionAmount: order.codCollectionAmount,
         delivery: { name: order.guestName, phone: order.guestPhone, fullAddress: order.guestFullAddress, city: order.guestCity },
         collectBranch: order.shippingDeliveryType === 'Door2Branch' ? order.shippingBranch : null,
+        selfPickup: order.shippingDeliveryType === SELF_PICKUP,
         placedOnWebsite: order.source === OrderSource.website,
       },
     });

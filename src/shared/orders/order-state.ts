@@ -1,5 +1,6 @@
 import { OrderStatus, PaymentStatus, ShipmentBookingStatus } from '@prisma/client';
 import { AppError } from '../errors/app-error.js';
+import { SELF_PICKUP } from '../shipping/delivery-types.js';
 
 /**
  * The one place that says how an order may move by hand. Two moves happen elsewhere on purpose:
@@ -14,8 +15,20 @@ const transitions: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
   cancelled: [],
 };
 
+/** Handed over at the store, so it is never on its way; an urgent one may skip packing. */
+const pickupTransitions: typeof transitions = {
+  ...transitions,
+  confirmed: [OrderStatus.packed, OrderStatus.delivered],
+  packed: [OrderStatus.delivered],
+};
+
+function movesFor(order: OrderFacts) {
+  return (order.shippingDeliveryType === SELF_PICKUP ? pickupTransitions : transitions)[order.status];
+}
+
 type OrderFacts = {
   status: OrderStatus;
+  shippingDeliveryType: string;
   payments: ReadonlyArray<{ status: PaymentStatus }>;
   shipment: { bookingStatus: ShipmentBookingStatus } | null;
 };
@@ -48,11 +61,11 @@ function blocker(order: OrderFacts, next: OrderStatus) {
 
 /** The moves staff can make right now. The admin panel shows exactly these. */
 export function nextStatuses(order: OrderFacts) {
-  return transitions[order.status].filter((next) => !blocker(order, next));
+  return movesFor(order).filter((next) => !blocker(order, next));
 }
 
 export function assertCanMove(order: OrderFacts, next: OrderStatus) {
-  if (!transitions[order.status].includes(next)) {
+  if (!movesFor(order).includes(next)) {
     throw new AppError(
       409,
       'INVALID_ORDER_TRANSITION',

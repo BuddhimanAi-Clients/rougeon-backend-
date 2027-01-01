@@ -7,6 +7,7 @@ import { AppError } from '../../shared/errors/app-error.js';
 import { splitPayment, splitReceived } from '../../shared/orders/payment-split.js';
 import { priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
+import { SELF_PICKUP } from '../../shared/shipping/delivery-types.js';
 import { quoteDelivery } from '../../shared/shipping/rates.service.js';
 import { bookNcmShipment } from '../../shared/shipping/shipping.service.js';
 import * as orderRepository from './orders-admin.repository.js';
@@ -50,9 +51,18 @@ async function paymentSettings(transaction: Prisma.TransactionClient, paymentMet
   return { qrConfigurationId: configuration?.id ?? null, advancePercent: configuration?.codMerchandiseAdvancePercent ?? new Prisma.Decimal(0) };
 }
 
+/** The courier's fee, or nothing when the customer collects. Null while no area is chosen. */
+async function quoteFor({ deliveryType, branch }: Pick<SocialOrderPreviewBody, 'deliveryType' | 'branch'>) {
+  if (deliveryType === SELF_PICKUP) {
+    const none = new Prisma.Decimal(0);
+    return { branch: null, deliveryType, deliveryFee: none, pickupFee: none, total: none };
+  }
+  return branch ? quoteDelivery(branch, deliveryType) : null;
+}
+
 /** Everything the form shows before the order exists. Nothing is saved. */
 export async function previewSocialOrder(input: SocialOrderPreviewBody) {
-  const quote = input.branch ? await quoteDelivery(input.branch, input.deliveryType) : null;
+  const quote = await quoteFor(input);
   return orderRepository.runOrderTransaction(async (transaction) => {
     const priced = await priceItems(transaction, input.items);
     const { advancePercent } = await paymentSettings(transaction, input.paymentMethod);
@@ -73,7 +83,8 @@ export async function previewSocialOrder(input: SocialOrderPreviewBody) {
 async function saveOrder(adminId: string, input: SocialOrderBody) {
   const phone = normalizeNepalPhone(input.customer.phone);
   // Asked before the transaction: a slow courier must not hold stock locks.
-  const quote = await quoteDelivery(input.branch, input.deliveryType);
+  const quote = await quoteFor(input);
+  if (!quote) throw new AppError(422, 'DELIVERY_AREA_REQUIRED', 'Choose the delivery area');
   return orderRepository.runOrderTransaction(async (transaction) => {
     // Before the order is written: its items refer to these rows, and two orders
     // for the last piece would otherwise block each other.
@@ -110,7 +121,7 @@ async function saveOrder(adminId: string, input: SocialOrderBody) {
       guestName: input.customer.name,
       guestPhone: phone,
       guestEmail: input.customer.email?.toLowerCase() ?? null,
-      guestFullAddress: input.customer.address,
+      guestFullAddress: input.customer.address ?? null,
       guestCity: quote.branch,
       items: { create: lines.map(({ variant, qty, price, originalPrice, saleName }) => ({
         variantId: variant.id, productName: variant.product.name, productImageUrl: firstImage(variant.product.images), variantSku: variant.sku, variantSize: variant.size, variantColor: variant.color,

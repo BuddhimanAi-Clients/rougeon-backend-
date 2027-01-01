@@ -159,6 +159,10 @@ booked, tracked and reported like a website order.
   `422 PAYMENT_INCOMPLETE` for a full payment that is short. Left out, it is the website's amount.
 - The Admin confirms the money arrived, so the order starts as `confirmed` and stock leaves in the same transaction.
   An email address gets the normal confirmation email.
+- `deliveryType: SelfPickup` is for a customer who collects at the store or sends their own rider (Pathao, inDrive) and pays that
+  rider. No `branch` or `address`, no delivery fee, `paymentMethod` must be `qr` (paid in full), `bookNow` is refused. It goes from
+  `confirmed` or `packed` straight to `delivered` (handed over), and booking or linking NCM answers `409 ORDER_IS_PICKUP`.
+  The website never offers it.
 - `bookNow` marks it packed and books Nepal Can Move (500 g). If that fails the order stands and the answer carries `bookingError`;
   book it again with the normal route.
 - `PATCH /:id/refund` works for both payment methods here: before the courier has it, or after a return, it cancels the order,

@@ -224,6 +224,45 @@ test('when the courier is down the order stands and can be booked later', async 
   assert.equal((await api(`/admin/orders/${made.body.data.id}/shipment/ncm`, { method: 'POST', body: {} })).status, 201);
 });
 
+const pickup = (extra: Record<string, unknown> = {}) => api('/admin/orders', { method: 'POST', body: { ...form(), branch: undefined, customer: { name: 'Ram Thapa', phone: '9812345678' }, deliveryType: 'SelfPickup', paymentMethod: 'qr', expectedTotal: '4000.00', ...extra } });
+
+test('a pickup order costs only the products and never goes to the courier', async () => {
+  const quoted = (await preview({ branch: undefined, deliveryType: 'SelfPickup', paymentMethod: 'qr' })).body.data.delivery;
+  assert.deepEqual(quoted, { fee: '0.00', deliveryType: 'SelfPickup', total: '4000.00', payNow: '4000.00', payCourier: '0.00' });
+  const made = await pickup({ customer: { name: 'Ram Thapa', phone: '9812345678', email: 'ram@example.com' } });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const order = made.body.data;
+  assert.deepEqual([order.status, order.paymentStatus, order.shippingDeliveryType, order.shippingBranch, Number(order.shippingFee), Number(order.total), Number(order.codCollectionAmount)], ['confirmed', 'paid', 'SelfPickup', null, 0, 4000, 0]);
+  assert.deepEqual(order.nextStatuses, ['packed', 'delivered'], 'an urgent order can be handed over at once');
+  assert.equal(await stock(tee), 18);
+  const email = JSON.stringify((await prisma.emailOutbox.findFirstOrThrow()).payload);
+  assert.match(email, /Collect from: ROGUEON Test Store, Test Store Address/);
+  assert.doesNotMatch(email, /Nepal Can Move/);
+
+  const move = (status: string) => api(`/admin/orders/${order.id}/status`, { method: 'PATCH', body: { status } });
+  assert.equal((await move('packed')).status, 200);
+  assert.equal((await move('shipped')).status, 409);
+  const booked = await api(`/admin/orders/${order.id}/shipment/ncm`, { method: 'POST', body: { destinationBranch: 'ITAHARI' } });
+  assert.deepEqual([booked.status, booked.body.error?.code ?? booked.body.code], [409, 'ORDER_IS_PICKUP']);
+  assert.equal(bookings.length, 0);
+  assert.equal((await move('delivered')).status, 200);
+  assert.equal(await stock(tee), 18, 'stock leaves once');
+});
+
+test('a pickup order is paid in full, and courier orders still need an area and address', async () => {
+  assert.equal((await pickup({ paymentMethod: 'cod' })).status, 400);
+  assert.equal((await pickup({ bookNow: true })).status, 400);
+  assert.equal((await pickup({ amountReceived: '100' })).status, 422);
+  assert.equal((await pickup({ deliveryType: 'Door2Door', branch: 'ITAHARI' })).status, 400, 'no address');
+  assert.equal((await pickup({ deliveryType: 'Door2Door', customer: form().customer })).status, 400, 'no area');
+  assert.equal(await prisma.order.count(), 0);
+  const order = (await pickup()).body.data;
+  assert.equal((await api(`/admin/orders/${order.id}/refund`, { method: 'PATCH', body: { action: 'request' } })).status, 200);
+  assert.equal(await stock(tee), 20);
+  const courier = (await create()).body.data;
+  assert.deepEqual(courier.nextStatuses, ['packed'], 'a courier order cannot skip the courier');
+});
+
 test('a mistake can be cancelled, whichever way it was paid', async () => {
   for (const paymentMethod of ['qr', 'cod']) {
     const order = (await create({ paymentMethod })).body.data;
