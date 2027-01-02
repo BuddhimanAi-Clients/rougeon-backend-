@@ -6,6 +6,7 @@ import { ProductStatus, SaleScope, UserRole } from '@prisma/client';
 import { app } from '../../src/app.js';
 import { verifyPayment } from '../../src/admin/orders/orders-admin.service.js';
 import { prisma } from '../../src/configs/database.config.js';
+import { syncShipmentsInTransit } from '../../src/shared/shipping/shipping.service.js';
 import { countPastOrders } from '../../src/scripts/past-membership.js';
 import { countOrderForMembership } from '../../src/shared/customers/order-customer.service.js';
 import { resolveVerifiedMembershipSignup, saveMembershipSignupClaim } from '../../src/shared/customers/customer.service.js';
@@ -22,6 +23,7 @@ let hoodie: string;
 let bookings: Array<Record<string, unknown>> = [];
 let courierDown = false;
 let portalCash = '0';
+let carrierStatus = 'Arrived';
 
 async function api(path: string, options: { method?: string; body?: unknown; cookie?: string | null } = {}) {
   const cookie = options.cookie === undefined ? adminCookie : options.cookie;
@@ -63,7 +65,7 @@ before(async () => {
     if (url.host !== 'ncm.test') return realFetch(input, init);
     if (courierDown) return new Response('down', { status: 503 });
     if (url.pathname === '/api/v1/order') return Response.json({ orderid: 7001, cod_charge: portalCash, last_delivery_status: 'Arrived' });
-    if (url.pathname === '/api/v1/order/status') return Response.json([{ status: 'Arrived', added_time: new Date().toISOString() }]);
+    if (url.pathname === '/api/v1/order/status') return Response.json([{ status: carrierStatus, added_time: new Date().toISOString() }]);
     bookings.push(JSON.parse(String(init?.body)));
     return Response.json({ orderid: 7000 + bookings.length });
   });
@@ -91,6 +93,7 @@ before(async () => {
 beforeEach(async () => {
   bookings = [];
   courierDown = false;
+  carrierStatus = 'Arrived';
   await prisma.$executeRawUnsafe('TRUNCATE TABLE "email_outbox", "sale_campaigns", "orders", "pos_sales", "customer_profiles", "membership_tiers", "inventory_logs" CASCADE');
   await prisma.product.update({ where: { id: productId }, data: { status: ProductStatus.active } });
   await prisma.productVariant.update({ where: { id: tee }, data: { stockQty: 20 } });
@@ -202,6 +205,29 @@ test('a booked parcel says what the courier was told, until NCM has the new amou
   portalCash = '3200.00';
   assert.equal((await api(`/admin/orders/${id}/shipment/ncm/sync`, { method: 'POST' })).status, 200);
   assert.equal(Number((await prisma.shipment.findUniqueOrThrow({ where: { orderId: id } })).collectionAmount), 3200);
+});
+
+test('a courier that still collected the old cash is noticed after delivery, and can be put right', async () => {
+  const { id, fee } = await social({ bookNow: true });
+  ok(await onOrder(id, ten));
+  // Nobody changed it in the NCM portal.
+  portalCash = '3600.00';
+  carrierStatus = 'Delivered';
+  await syncShipmentsInTransit();
+  const order = ok(await api(`/admin/orders/${id}`));
+  assert.deepEqual([order.status, Number(order.shipment.collectionAmount), Number(order.codCollectionAmount)], ['delivered', 3600, 3200]);
+  const fixed = ok(await onOrder(id, ten, { paid: String(fee), reason: 'Sent Rs 400 back by QR' }));
+  assert.deepEqual(money(fixed), [400, 3600 + fee, fee, 3600], 'the courier owes the store what it really collected');
+});
+
+test('the periodic check reads corrected cash before the parcel is delivered', async () => {
+  const { id } = await social({ bookNow: true });
+  ok(await onOrder(id, ten));
+  portalCash = '3200.00';
+  carrierStatus = 'Delivered';
+  await syncShipmentsInTransit();
+  const shipment = await prisma.shipment.findUniqueOrThrow({ where: { orderId: id } });
+  assert.deepEqual([Number(shipment.collectionAmount), shipment.carrierStatus], [3200, 'Delivered']);
 });
 
 test('a parcel booked after the change collects the new amount', async () => {

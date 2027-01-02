@@ -627,8 +627,9 @@ PATCH /api/v1/admin/pos-sales/:id/discount
 - When money that already changed hands is recorded differently, `moneyConfirmed: true` is needed (`409 MONEY_NOT_CONFIRMED`): the
   customer really paid that, or got the difference back. No refund task is made.
 - An unpaid website order asks for the new amount. With a screenshot waiting, review it first (`409 PAYMENT_AWAITING_REVIEW`).
-- A parcel already booked: NCM has no call to change its cash, so `courierTold` says what NCM was told. Change it in the NCM portal; checking
-  the courier status reads the new amount back into `shipment.collectionAmount`.
+- A parcel already booked: NCM has no call to change its cash, so `courierTold` says what NCM was told. Change it in the NCM portal; every
+  courier status check, by hand or periodic, reads the new amount back into `shipment.collectionAmount`. When the parcel was delivered with the
+  old amount, the order page says so, and the discount dialog records what was given back (`paid`).
 - Refused (`409 DISCOUNT_NOT_ALLOWED`): cancelled orders and PR giveaways. `409 PRICES_CHANGED` when the total is not `expectedTotal`.
 - Membership spend and tier of the year it counted in are corrected. Dashboards and reports of the original day change too. Stock does
   not move and no email is sent. Every change is kept in `discount_changes` and returned as `discountChanges` on the detail.

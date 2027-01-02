@@ -218,6 +218,8 @@ export async function syncNcmShipment(orderId: string) {
   }
   const { carrierOrderId } = shipment;
   const history = await fetchStatusHistory(carrierOrderId);
+  // Also at the last check, when the parcel is delivered: what NCM says now is what the customer paid.
+  await refreshCollection(orderId);
   if (carrierOutcome(history) === 'in_transit' && await cancelledAtNcm(carrierOrderId)) history.push({ status: 'Cancelled', at: null });
   const latest = history.at(-1);
   if (!latest) return;
@@ -311,7 +313,6 @@ async function refreshCollection(orderId: string) {
 export async function refreshNcmShipment(orderId: string) {
   try {
     await syncNcmShipment(orderId);
-    await refreshCollection(orderId);
   } catch (error) {
     if (error instanceof AppError) throw error;
     logger.warn('NCM status check failed', { orderId, error: errorText(error) });
