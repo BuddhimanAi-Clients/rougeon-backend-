@@ -121,6 +121,31 @@ export async function fetchOrderCancelled(carrierOrderId: string): Promise<boole
   return orderCancelled(await response.json());
 }
 
+export type NcmComment = { text: string; by: string; at: Date | null };
+
+/** What the store and NCM's staff wrote on an order, newest first. */
+export async function fetchComments(carrierOrderId: string): Promise<NcmComment[]> {
+  const response = await request(`/api/v1/order/comment?id=${encodeURIComponent(carrierOrderId)}`, { timeoutMs: STATUS_TIMEOUT_MS });
+  if (!response.ok) throw new Error(`NCM responded ${response.status}`);
+  const payload: unknown = await response.json();
+  // An order without comments may come back as a message instead of a list.
+  if (!Array.isArray(payload)) return [];
+  return (payload as unknown[]).flatMap((row) => {
+    const { comments, addedBy, added_time: addedTime } = (row ?? {}) as { comments?: unknown; addedBy?: unknown; added_time?: unknown };
+    if (typeof comments !== 'string' || !comments.trim()) return [];
+    const at = typeof addedTime === 'string' ? new Date(addedTime) : null;
+    return [{ text: comments.trim(), by: typeof addedBy === 'string' ? addedBy : '', at: at && !Number.isNaN(at.getTime()) ? at : null }];
+  });
+}
+
+export async function createComment(carrierOrderId: string, text: string) {
+  const response = await request('/api/v1/comment', { method: 'POST', body: JSON.stringify({ orderid: carrierOrderId, comments: text }), timeoutMs: STATUS_TIMEOUT_MS });
+  if (response.ok) return;
+  const reason = rejectionReason(await response.json().catch(() => null));
+  if (response.status >= 400 && response.status < 500) throw new NcmRejectedError(reason ?? `NCM responded ${response.status}`);
+  throw new Error(`NCM responded ${response.status}`);
+}
+
 export type NcmOrderDetails = { codCharge: string | null; deliveryCharge: string | null; status: string | null };
 
 /** An order as NCM's portal shows it, or null when NCM has no order with this ID. */

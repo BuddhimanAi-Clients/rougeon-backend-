@@ -142,6 +142,8 @@ GET   /api/v1/admin/orders/:id/payments/:paymentId/proof     stream the private 
 PATCH /api/v1/admin/orders/:id/refund                         { action: request | complete, reason?, reference? }
 POST  /api/v1/admin/orders/:id/shipment/ncm                   book the parcel with Nepal Can Move (see below)
 POST  /api/v1/admin/orders/:id/shipment/ncm/sync              refresh its courier status
+GET   /api/v1/admin/orders/:id/shipment/ncm/comments          comments on the parcel in the NCM portal, newest first: { text, by, at }
+POST  /api/v1/admin/orders/:id/shipment/ncm/comments          { comment } write one for NCM's staff
 POST  /api/v1/admin/orders/:id/shipment/ncm/link              { carrierOrderId } a parcel booked by hand in the NCM portal (see below)
 ```
 
@@ -627,7 +629,7 @@ PATCH /api/v1/admin/pos-sales/:id/discount
 - When money that already changed hands is recorded differently, `moneyConfirmed: true` is needed (`409 MONEY_NOT_CONFIRMED`): the
   customer really paid that, or got the difference back. No refund task is made.
 - An unpaid website order asks for the new amount. With a screenshot waiting, review it first (`409 PAYMENT_AWAITING_REVIEW`).
-- A parcel already booked: NCM has no call to change its cash, so `courierTold` says what NCM was told. Change it in the NCM portal; every
+- A parcel already booked: NCM has no call to change its cash, so `courierTold` says what NCM was told. Change it in the NCM portal, or ask NCM's staff in a comment (the order page opens a ready-written one); every
   courier status check, by hand or periodic, reads the new amount back into `shipment.collectionAmount`. When the parcel was delivered with the
   old amount, the order page says so, and the discount dialog records what was given back (`paid`).
 - Refused (`409 DISCOUNT_NOT_ALLOWED`): cancelled orders and PR giveaways. `409 PRICES_CHANGED` when the total is not `expectedTotal`.

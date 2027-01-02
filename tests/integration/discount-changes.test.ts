@@ -24,6 +24,8 @@ let bookings: Array<Record<string, unknown>> = [];
 let courierDown = false;
 let portalCash = '0';
 let carrierStatus = 'Arrived';
+let comments: Array<Record<string, unknown>> = [];
+let commentAnswer = 200;
 
 async function api(path: string, options: { method?: string; body?: unknown; cookie?: string | null } = {}) {
   const cookie = options.cookie === undefined ? adminCookie : options.cookie;
@@ -64,6 +66,14 @@ before(async () => {
     const url = new URL(input instanceof Request ? input.url : String(input));
     if (url.host !== 'ncm.test') return realFetch(input, init);
     if (courierDown) return new Response('down', { status: 503 });
+    if (url.pathname === '/api/v1/order/comment') return commentAnswer === 200 ? Response.json(comments) : new Response('down', { status: 500 });
+    if (url.pathname === '/api/v1/comment') {
+      if (commentAnswer === 400) return Response.json({ Error: { Comments: 'Invalid / Empty comment' } }, { status: 400 });
+      if (commentAnswer !== 200) return new Response('down', { status: 500 });
+      const sent = JSON.parse(String(init?.body));
+      comments.unshift({ ...sent, addedBy: 'Vendor', added_time: new Date().toISOString() });
+      return Response.json({ message: 'Comment successfully created' });
+    }
     if (url.pathname === '/api/v1/order') return Response.json({ orderid: 7001, cod_charge: portalCash, last_delivery_status: 'Arrived' });
     if (url.pathname === '/api/v1/order/status') return Response.json([{ status: carrierStatus, added_time: new Date().toISOString() }]);
     bookings.push(JSON.parse(String(init?.body)));
@@ -94,6 +104,8 @@ beforeEach(async () => {
   bookings = [];
   courierDown = false;
   carrierStatus = 'Arrived';
+  comments = [];
+  commentAnswer = 200;
   await prisma.$executeRawUnsafe('TRUNCATE TABLE "email_outbox", "sale_campaigns", "orders", "pos_sales", "customer_profiles", "membership_tiers", "inventory_logs" CASCADE');
   await prisma.product.update({ where: { id: productId }, data: { status: ProductStatus.active } });
   await prisma.productVariant.update({ where: { id: tee }, data: { stockQty: 20 } });
@@ -228,6 +240,29 @@ test('the periodic check reads corrected cash before the parcel is delivered', a
   await syncShipmentsInTransit();
   const shipment = await prisma.shipment.findUniqueOrThrow({ where: { orderId: id } });
   assert.deepEqual([Number(shipment.collectionAmount), shipment.carrierStatus], [3200, 'Delivered']);
+});
+
+test('an Admin writes to NCM about a parcel and reads what its staff answered', async () => {
+  const { id } = await social({ bookNow: true });
+  const path = `/admin/orders/${id}/shipment/ncm/comments`;
+  const send = (comment: unknown, cookie = adminCookie) => api(path, { method: 'POST', body: { comment }, cookie });
+  assert.deepEqual(ok(await api(path)), []);
+  assert.equal((await send('  Please change the COD to Rs. 3200  ')).status, 201);
+  assert.deepEqual([comments.length, comments[0]!.orderid, comments[0]!.comments], [1, '7001', 'Please change the COD to Rs. 3200']);
+  comments.unshift({ orderid: 7001, comments: 'Done', addedBy: 'NCM Staff', added_time: '2027-01-02T16:43:15.687200+05:45' }, { comments: null });
+  const list = ok(await api(path));
+  assert.deepEqual(list.map((entry: { text: string; by: string }) => [entry.text, entry.by]), [['Done', 'NCM Staff'], ['Please change the COD to Rs. 3200', 'Vendor']]);
+  assert.equal(list[0].at, '2027-01-02T10:58:15.687Z');
+  assert.equal((await send(' ')).status, 400);
+  assert.equal((await send('x'.repeat(501))).status, 400);
+  assert.equal((await send('Hello', cashierCookie)).status, 403);
+  commentAnswer = 400;
+  refused(await send('Hello'), 502, 'NCM_COMMENT_REJECTED');
+  commentAnswer = 500;
+  refused(await send('Hello'), 502, 'NCM_COMMENT_UNCONFIRMED');
+  refused(await api(path), 502, 'NCM_COMMENTS_UNAVAILABLE');
+  const unbooked = await social();
+  refused(await api(`/admin/orders/${unbooked.id}/shipment/ncm/comments`, { method: 'POST', body: { comment: 'Hello' } }), 409, 'SHIPMENT_NOT_BOOKED');
 });
 
 test('a parcel booked after the change collects the new amount', async () => {

@@ -7,7 +7,7 @@ import { webOrderDeliveredEmail } from '../email/email-templates.js';
 import { reverseOrderMembership } from '../membership/membership.service.js';
 import { changeInventory } from '../inventory/inventory.service.js';
 import { notifyParcel, pushWaitingNotifications } from '../notifications/notification.service.js';
-import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchOrderDetails, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
+import { carrierOutcome, createComment, createNcmOrder, fetchComments, fetchOrderCancelled, fetchOrderDetails, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
 import { SELF_PICKUP } from './delivery-types.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
@@ -319,6 +319,38 @@ export async function refreshNcmShipment(orderId: string) {
     throw new AppError(502, 'NCM_STATUS_UNAVAILABLE', 'Nepal Can Move did not return this parcel. Please try again in a moment.');
   }
   return repository.findByOrderId(orderId);
+}
+
+async function bookedParcel(orderId: string) {
+  const shipment = await repository.findByOrderId(orderId);
+  if (shipment?.bookingStatus !== ShipmentBookingStatus.booked || !shipment.carrierOrderId) throw new AppError(409, 'SHIPMENT_NOT_BOOKED', 'This order has no Nepal Can Move parcel to comment on');
+  return shipment.carrierOrderId;
+}
+
+/** The comments on the parcel in NCM's own portal, read live and never stored here. */
+export async function listNcmComments(orderId: string) {
+  const carrierOrderId = await bookedParcel(orderId);
+  try {
+    return await fetchComments(carrierOrderId);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.warn('NCM comments could not be read', { orderId, error: errorText(error) });
+    throw new AppError(502, 'NCM_COMMENTS_UNAVAILABLE', 'The comments could not be read from Nepal Can Move. Try again in a moment.');
+  }
+}
+
+/** Writes a comment for NCM's staff, such as a request to change the cash to collect. */
+export async function addNcmComment(orderId: string, staffId: string, comment: string) {
+  const carrierOrderId = await bookedParcel(orderId);
+  try {
+    await createComment(carrierOrderId, comment);
+  } catch (error) {
+    if (error instanceof AppError) throw error;
+    logger.warn('NCM comment failed', { orderId, carrierOrderId, error: errorText(error) });
+    if (error instanceof NcmRejectedError) throw new AppError(502, 'NCM_COMMENT_REJECTED', `Nepal Can Move did not take the comment: ${error.message}. Copy it and add it in the NCM portal.`);
+    throw new AppError(502, 'NCM_COMMENT_UNCONFIRMED', 'Nepal Can Move did not answer, so the comment may or may not be there. Check the comments before sending it again, or add it in the NCM portal.');
+  }
+  logger.info('Comment sent to NCM', { orderId, carrierOrderId, staffId });
 }
 
 function text(value: unknown) {
