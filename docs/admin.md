@@ -16,6 +16,7 @@ Flat, all siblings, same depth — consistent with how `web/` and `pos/` are str
 | `variants/` | variant CRUD (size, color, SKU, price) — created under a product, edited/deleted standalone |
 | `stock/` | restock, manual adjustment, inventory audit log |
 | `orders/` | website order management, manual payment verification, refunds |
+| `returns/` | refund or replacement of some items of a delivered order or counter sale |
 | `pos-sales/` | read-only view of POS sales log, offline-review resolution |
 | `dashboards/` | sales insight + low-stock alerts |
 | `courier-cash/` | cash on delivery money the courier has collected and the store is waiting for |
@@ -658,6 +659,40 @@ Body of a past sale: `date` (YYYY-MM-DD) and `time` (HH:mm) on the shop's clock,
   (stock corrected or first entered after the sale), `POSSIBLE_DUPLICATE` (same items already sold that day), `OLD_DATE`
   (over 30 days).
 - The same `requestId` returns the sale already saved. No receipt email is sent.
+
+## Returns and replacements (January 2027)
+
+An Admin refunds or replaces some items of a delivered order or a counter sale. Code in `src/admin/returns/`, rules shared
+with orders in `src/shared/orders/returns.ts`.
+
+```
+GET  /api/v1/admin/returns?view=open|all            open: money or an item is still awaited, or the replacement came back
+GET  /api/v1/admin/returns/summary                  { open }
+GET  /api/v1/admin/returns/source?orderId=|posSaleId=   the items that can still be returned, and what was paid for each
+POST /api/v1/admin/returns/preview                  who pays how much; saves nothing
+POST /api/v1/admin/returns                          save it (requestId makes a repeat safe, expectedBalance stops a changed price)
+GET  /api/v1/admin/returns/:id
+POST /api/v1/admin/returns/:id/settle               { method: cash|qr, note? } the customer paid, or got the money back
+POST /api/v1/admin/returns/:id/unsettle             take that back
+POST /api/v1/admin/returns/:id/items/:itemId/place  { place: good|damaged|missing|awaiting, qty? } where the old item is
+POST /api/v1/admin/returns/:id/cancel               undo it, until the replacement leaves the store
+```
+
+- `balance` = new items + delivery the customer pays - what was paid for the old items - `courierRefund`. Above 0 the
+  customer pays it, below 0 the store returns it. What was paid for an item is after every discount.
+- Another size or colour of a returned product costs what the old piece did, whatever its price is today.
+- A replacement is a new order (`RPL-...`), packed and sent like any other: Nepal Can Move, self pickup / own rider, or
+  handed over at once (`HandedOver`). Nepal Can Move's own exchange service is not used. The original bill never changes.
+- The customer pays first (`409 REPLACEMENT_NOT_PAID` on booking, shipping and handing over), unless the courier collects it.
+- Money changes hands outside the system; an Admin marks it. Nobody is messaged.
+- Only `good` pieces go back into stock. For a wrong or missing item, the billed item is the one returned.
+- A replacement the customer refuses comes back into stock through the courier's return. The Admin then cancels the return
+  and chooses again. A replacement the customer has is returned from its own order.
+- Free PR items, undelivered orders and orders with a refund cannot be returned. There is no time limit.
+- After a return the discount of that purchase can no longer change, and a replacement is cancelled only through its return.
+- Sales, reports and the yearly membership spend go down by the old items and up by the new ones. Sales count this on the day
+  the return was made, membership in the year of the first purchase. A replacement is never counted as an extra order.
+  Delivery the store pays is listed in the report but not taken off the profit.
 
 ## Order status rules
 

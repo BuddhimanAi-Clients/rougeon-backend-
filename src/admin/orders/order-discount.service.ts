@@ -4,6 +4,7 @@ import { AppError } from '../../shared/errors/app-error.js';
 import { changeOrderMembership } from '../../shared/membership/membership.service.js';
 import { assertChangeAgreed, changedDiscount, changeRecord } from '../../shared/orders/manual-discount.js';
 import type { DiscountChangeBody, DiscountChangePreviewBody } from '../../shared/orders/manual-discount.schemas.js';
+import { assertNoReturns } from '../../shared/orders/returns.js';
 import { splitPayment } from '../../shared/orders/payment-split.js';
 import { SELF_PICKUP } from '../../shared/shipping/delivery-types.js';
 import { bookingInProgress } from '../../shared/shipping/shipping.service.js';
@@ -15,6 +16,7 @@ type OrderState = NonNullable<Awaited<ReturnType<typeof orderRepository.findOrde
 function assertCanChange(order: OrderState) {
   if (order.posSaleId) throw new AppError(409, 'DISCOUNT_NOT_ALLOWED', 'A PR giveaway is free already');
   if (order.status === OrderStatus.cancelled || order.refundStatus) throw new AppError(409, 'DISCOUNT_NOT_ALLOWED', 'This order was cancelled, so its discount cannot be changed');
+  assertNoReturns(order);
   // The customer has just paid the old amount; approving it checks that amount.
   if (order.payments.length) throw new AppError(409, 'PAYMENT_AWAITING_REVIEW', 'The customer has sent a payment screenshot. Confirm or reject it first, then change the discount.');
   if (bookingInProgress(order.shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is in progress. Try again in a moment.');

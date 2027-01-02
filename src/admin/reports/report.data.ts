@@ -2,6 +2,7 @@ import { InventoryReason, OrderStatus, PaymentStatus, PurchaseOrderStatus } from
 import { prisma } from '../../configs/database.config.js';
 import { envVariables } from '../../configs/env.config.js';
 import { localDayBounds } from '../../shared/calendar/calendar.service.js';
+import { lineNets } from '../../shared/orders/line-net.js';
 import { orderFigures, toPaisa } from '../purchasing/purchasing.calc.js';
 
 /*
@@ -9,6 +10,8 @@ import { orderFigures, toPaisa } from '../purchasing/purchasing.calc.js';
  * paisa (whole numbers) so totals never drift. Sales are counted when the money
  * is in: a website order on the day its payment was verified, a POS sale when
  * it was rung up. Cancelled orders and PR giveaways are kept out of sales.
+ * A return counts on the day it was recorded: the old items come off that day's
+ * sales and what was sent instead is added, on the channel they were bought on.
  */
 
 export type Channel = 'Website' | 'POS';
@@ -76,19 +79,6 @@ export function wallClock(date: Date) {
   };
 }
 
-/** Allocates an amount over weights, so the parts add up exactly. */
-function allocate(total: number, weights: number[]) {
-  const sum = weights.reduce((a, b) => a + b, 0);
-  if (total === 0 || sum === 0) return weights.map((_, index) => (index === weights.length - 1 ? total : 0));
-  let given = 0;
-  return weights.map((weight, index) => {
-    if (index === weights.length - 1) return total - given;
-    const share = Math.round((total * weight) / sum);
-    given += share;
-    return share;
-  });
-}
-
 /** Unit cost per variant: the average landed cost of goods received by `until`. */
 async function receivedCosts(until: Date) {
   const orders = await prisma.purchaseOrder.findMany({
@@ -123,9 +113,10 @@ async function receivedCosts(until: Date) {
 
 export async function gatherPeriod(from: string, to: string, now = new Date()) {
   const { start, end } = periodBounds(from, to);
-  const [webOrders, posSales, variants, logs, purchasing, supplierPayments, refunds, cancelled, newCustomers] = await Promise.all([
+  const [webOrders, posSales, variants, logs, purchasing, supplierPayments, refunds, cancelled, newCustomers, returns, returnsPaidBack] = await Promise.all([
     prisma.order.findMany({
-      where: { payments: { some: { status: PaymentStatus.success, paidAt: { gte: start, lt: end } } } },
+      // A replacement counts with its return, further down.
+      where: { replacementFor: { is: null }, payments: { some: { status: PaymentStatus.success, paidAt: { gte: start, lt: end } } } },
       include: {
         items: true,
         payments: { where: { status: PaymentStatus.success }, orderBy: { paidAt: 'asc' } },
@@ -149,8 +140,19 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
       orderBy: { paidAt: 'asc' },
     }),
     prisma.order.findMany({ where: { refundCompletedAt: { gte: start, lt: end } }, select: { orderNumber: true, refundAmount: true, refundReason: true, refundCompletedAt: true, refundReference: true, total: true } }),
-    prisma.order.findMany({ where: { status: OrderStatus.cancelled, posSaleId: null, createdAt: { gte: start, lt: end } }, select: { orderNumber: true, total: true, createdAt: true, paymentStatus: true, refundStatus: true, refundAmount: true, guestName: true, customerProfile: { select: { fullName: true } } } }),
+    prisma.order.findMany({ where: { status: OrderStatus.cancelled, posSaleId: null, replacementFor: { is: null }, createdAt: { gte: start, lt: end } }, select: { orderNumber: true, total: true, createdAt: true, paymentStatus: true, refundStatus: true, refundAmount: true, guestName: true, customerProfile: { select: { fullName: true } } } }),
     prisma.customerProfile.count({ where: { createdAt: { gte: start, lt: end } } }),
+    prisma.orderReturn.findMany({
+      where: { cancelledAt: null, createdAt: { gte: start, lt: end } },
+      include: {
+        items: true,
+        order: { select: { orderNumber: true, source: true, guestName: true, guestPhone: true, customerProfile: { select: { fullName: true, normalizedPhone: true } } } },
+        posSale: { select: { saleNumber: true, cashierName: true, customerProfile: { select: { fullName: true, normalizedPhone: true } } } },
+        replacementOrder: { include: { items: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.orderReturn.findMany({ where: { cancelledAt: null, balance: { lt: 0 }, settledAt: { gte: start, lt: end } }, select: { returnNumber: true, balance: true, settledAt: true, settledMethod: true, settledNote: true, order: { select: { total: true } }, posSale: { select: { total: true } } } }),
   ]);
 
   const variantById = new Map(variants.map((variant) => [variant.id, variant]));
@@ -184,20 +186,16 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
       advance: toPaisa(order.advancePaymentAmount), codToCollect: toPaisa(order.codCollectionAmount), cancelled: isCancelled,
     });
     if (isCancelled) continue;
-    const memberShares = order.items.map((item) => toPaisa(item.discountAmount));
-    // Line discounts should add up to the order's; if not, spread the order's figure.
-    const lineMember = memberShares.reduce((a, b) => a + b, 0) === memberDiscount ? memberShares : allocate(memberDiscount, order.items.map((item) => toPaisa(item.price) * item.qty));
-    const afterMember = order.items.map((item, index) => toPaisa(item.price) * item.qty - lineMember[index]!);
-    const manualShares = allocate(manualDiscount, afterMember);
+    const nets = lineNets(order);
     order.items.forEach((item, index) => {
       const listPrice = item.originalPrice && item.originalPrice.gt(item.price) ? toPaisa(item.originalPrice) : toPaisa(item.price);
-      const net = afterMember[index]! - manualShares[index]!;
+      const { net } = nets[index]!;
       const cost = costOf(item.variantId);
       const totalCost = cost.unitCost === null ? null : cost.unitCost * item.qty;
       lines.push({
         at: paidAt, channel: 'Website', reference: order.orderNumber, referenceId: order.id, variantId: item.variantId, productId: variantById.get(item.variantId)?.productId ?? null,
         productName: item.productName, category: categoryOf(item.variantId), sku: item.variantSku, color: item.variantColor, size: item.variantSize, qty: item.qty,
-        unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: lineMember[index]!, manualDiscount: manualShares[index]!, net,
+        unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: nets[index]!.member, manualDiscount: nets[index]!.manual, net,
         unitCost: cost.unitCost, cost: totalCost, costSource: cost.source, profit: totalCost === null ? null : net - totalCost,
         customer, staff: 'Website', paymentMethod: order.paymentMethod === 'cod' ? 'Cash on delivery' : 'QR (prepaid)',
       });
@@ -217,17 +215,16 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
       manualDiscount: toPaisa(sale.manualDiscountAmount), manualReason: sale.manualDiscountReason ?? '', total: toPaisa(sale.total), cash: toPaisa(sale.cashAmount), qr: toPaisa(sale.qrAmount),
       pr, prCancelled, prRecipient: sale.prRecipient ?? '', needsReview: sale.needsReview,
     });
-    const afterMember = sale.items.map((item) => toPaisa(item.price) * item.qty - toPaisa(item.discountAmount));
-    const manualShares = allocate(toPaisa(sale.manualDiscountAmount), afterMember);
+    const nets = lineNets(sale);
     sale.items.forEach((item, index) => {
       const listPrice = item.originalPrice && item.originalPrice.gt(item.price) ? toPaisa(item.originalPrice) : toPaisa(item.price);
-      const net = afterMember[index]! - manualShares[index]!;
+      const { net } = nets[index]!;
       const cost = costOf(item.variantId);
       const totalCost = cost.unitCost === null ? null : cost.unitCost * item.qty;
       const base = {
         at: sale.createdAt, channel: 'POS' as const, reference: sale.saleNumber, referenceId: sale.id, variantId: item.variantId, productId: variantById.get(item.variantId)?.productId ?? null,
         productName: item.productName, category: categoryOf(item.variantId), sku: item.variantSku, color: item.variantColor, size: item.variantSize, qty: item.qty,
-        unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: toPaisa(item.discountAmount), manualDiscount: manualShares[index]!, net,
+        unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: nets[index]!.member, manualDiscount: nets[index]!.manual, net,
         unitCost: cost.unitCost, cost: totalCost, costSource: cost.source, customer, staff: sale.cashierName,
       };
       if (prCancelled) return;
@@ -238,6 +235,46 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
         deliveryFee: sale.delivery && index === 0 ? toPaisa(sale.delivery.shippingDeliveryFee.plus(sale.delivery.shippingPickupFee)) : 0,
       });
       else lines.push({ ...base, profit: totalCost === null ? null : net - totalCost, paymentMethod });
+    });
+  }
+
+  const returnRows: Array<{ at: Date; returnNumber: string; reference: string; channel: Channel; source: string; customer: string; phone: string; staff: string; reason: string; fault: string; units: number; newUnits: number; credit: number; goods: number; deliveryCharge: number; storeDelivery: number; courierRefund: number; balance: number; paid: boolean; byCourier: boolean; replacement: string; recordedBy: string }> = [];
+  for (const row of returns) {
+    const channel: Channel = row.rootPosSaleId ? 'POS' : 'Website';
+    const reference = row.order?.orderNumber ?? row.posSale?.saleNumber ?? row.returnNumber;
+    const referenceId = row.orderId ?? row.posSaleId!;
+    const profile = row.order?.customerProfile ?? row.posSale?.customerProfile;
+    const customer = profile?.fullName ?? row.order?.guestName ?? (channel === 'POS' ? 'Walk-in' : 'Guest');
+    const staff = row.posSale?.cashierName ?? 'Website';
+    // A refused replacement is back in stock and was never a sale.
+    const sent = row.replacementOrder?.status === OrderStatus.cancelled ? null : row.replacementOrder;
+    const describe = (item: { variantId: string; productName: string; variantSku: string; variantColor: string; variantSize: string }) => ({
+      at: row.createdAt, channel, reference, referenceId, variantId: item.variantId, productId: variantById.get(item.variantId)?.productId ?? null,
+      productName: item.productName, category: categoryOf(item.variantId), sku: item.variantSku, color: item.variantColor, size: item.variantSize, customer, staff,
+    });
+    for (const item of row.items) {
+      const cost = costOf(item.variantId);
+      const net = -toPaisa(item.unitValue) * item.qty;
+      // A piece that is damaged or never came back still cost the store its price.
+      const totalCost = cost.unitCost === null ? null : 0 - cost.unitCost * (item.goodQty + item.awaitingQty);
+      lines.push({ ...describe(item), qty: -item.qty, unitPrice: toPaisa(item.unitValue), offerDiscount: 0, memberDiscount: 0, manualDiscount: 0, net, unitCost: cost.unitCost, cost: totalCost, costSource: cost.source, profit: totalCost === null ? null : net - totalCost, paymentMethod: 'Returned' });
+    }
+    if (sent) {
+      const nets = lineNets(sent);
+      sent.items.forEach((item, index) => {
+        const cost = costOf(item.variantId);
+        const totalCost = cost.unitCost === null ? null : cost.unitCost * item.qty;
+        const listPrice = item.originalPrice && item.originalPrice.gt(item.price) ? toPaisa(item.originalPrice) : toPaisa(item.price);
+        const { net, member, manual } = nets[index]!;
+        lines.push({ ...describe(item), qty: item.qty, unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: member, manualDiscount: manual, net, unitCost: cost.unitCost, cost: totalCost, costSource: cost.source, profit: totalCost === null ? null : net - totalCost, paymentMethod: 'Replacement' });
+      });
+    }
+    const deliveryCharge = sent ? toPaisa(row.deliveryCharge) : 0;
+    returnRows.push({
+      at: row.createdAt, returnNumber: row.returnNumber, reference, channel, source: row.order ? ORDER_SOURCES[row.order.source] : '', customer, phone: profile?.normalizedPhone ?? row.order?.guestPhone ?? '', staff,
+      reason: row.reason.replaceAll('_', ' '), fault: row.fault, units: row.items.reduce((sum, item) => sum + item.qty, 0), newUnits: sent?.items.reduce((sum, item) => sum + item.qty, 0) ?? 0,
+      credit: toPaisa(row.creditAmount), goods: sent ? toPaisa(row.goodsAmount) : 0, deliveryCharge, storeDelivery: toPaisa(row.deliveryCost.minus(row.deliveryCharge)), courierRefund: toPaisa(row.courierRefund),
+      balance: toPaisa(row.balance), paid: row.settledAt !== null, byCourier: row.collectByCourier, replacement: row.replacementOrder?.orderNumber ?? '', recordedBy: row.createdByName,
     });
   }
 
@@ -271,10 +308,12 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
     days: isoDays(from, to),
     // Days that have happened so far, for "per day" paces (a period can end in the future).
     elapsedDays: Math.max(1, Math.min(isoDays(from, to), Math.ceil((Math.min(end.getTime(), now.getTime()) - start.getTime()) / 86_400_000))),
-    lines, giveaways, webOrderRows, posRows, variants, variantById, costOf, afterEnd, during, logs: logs.filter((log) => log.createdAt < end),
+    lines, giveaways, webOrderRows, posRows, returnRows, variants, variantById, costOf, afterEnd, during, logs: logs.filter((log) => log.createdAt < end),
     purchaseLines: purchaseLines.map((line) => ({ ...line, supplier: supplierNames.get(line.supplierId) ?? '' })),
     supplierPayments: supplierPayments.map((payment) => ({ at: payment.paidAt, supplier: payment.supplier.name, poNumber: payment.purchaseOrder?.poNumber ?? '', kind: payment.kind, method: payment.method, amount: toPaisa(payment.amount), reference: payment.reference ?? '', notes: payment.notes ?? '' })),
-    refunds: refunds.map((order) => ({ orderNumber: order.orderNumber, at: order.refundCompletedAt!, amount: toPaisa(order.refundAmount ?? 0), reason: order.refundReason ?? '', reference: order.refundReference ?? '', orderTotal: toPaisa(order.total) })),
+    refunds: refunds.map((order) => ({ orderNumber: order.orderNumber, at: order.refundCompletedAt!, amount: toPaisa(order.refundAmount ?? 0), reason: order.refundReason ?? '', reference: order.refundReference ?? '', orderTotal: toPaisa(order.total) })).concat(returnsPaidBack.map((row) => ({
+      orderNumber: row.returnNumber, at: row.settledAt!, amount: -toPaisa(row.balance), reason: 'Returned items', reference: [row.settledMethod === 'qr' ? 'QR' : 'Cash', row.settledNote].filter(Boolean).join(', '), orderTotal: toPaisa(row.order?.total ?? row.posSale?.total ?? 0),
+    }))),
     cancelled: cancelled.map((order) => ({ orderNumber: order.orderNumber, at: order.createdAt, total: toPaisa(order.total), customer: order.customerProfile?.fullName ?? order.guestName ?? 'Guest', paid: order.paymentStatus === 'paid', refundStatus: order.refundStatus ?? '', refundAmount: toPaisa(order.refundAmount ?? 0) })),
     newCustomers,
   };

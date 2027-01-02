@@ -3,6 +3,7 @@ import { paginatedResult } from '../../shared/http/pagination.js';
 import { createPastSale, previewPastSale as previewSale, type CreatePastSaleInput } from '../../pos/sales/sales.service.js';
 import { localDateTime } from '../../shared/calendar/calendar.service.js';
 import type { ListPosSalesQuery, PastSaleBody, PastSalePreviewBody } from './pos-sales-log.schemas.js';
+import { returnsOf } from '../returns/return.service.js';
 import * as posSalesRepository from './pos-sales-log.repository.js';
 
 export async function getPosSales(query: ListPosSalesQuery) {
@@ -13,7 +14,7 @@ export async function getPosSales(query: ListPosSalesQuery) {
 export async function getPosSale(id: string) {
   const sale = await posSalesRepository.findPosSale(id);
   if (!sale) throw new AppError(404, 'POS_SALE_NOT_FOUND', 'POS sale was not found');
-  return sale;
+  return { ...sale, returns: await returnsOf({ posSaleId: id }) };
 }
 
 export async function resolvePosSaleReview(id: string) {

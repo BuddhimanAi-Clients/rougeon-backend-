@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { localDayBounds, membershipYear } from '../shared/calendar/calendar.service.js';
+import { returnsNet } from '../shared/orders/returns.js';
 import { countOrderForMembership } from '../shared/customers/order-customer.service.js';
 
 export type PastMembershipResult = { year: number; orders: number; counted: number; noMobileNumber: number; amount: string; newCustomers: number; customers: number; tiers: Record<string, number> };
@@ -23,6 +24,7 @@ export async function countPastOrders(prisma: PrismaClient, { apply }: { apply: 
         SELECT o."id" FROM "orders" o
         WHERE o."paymentStatus" = 'paid' AND o."status" <> 'cancelled' AND o."userId" IS NULL AND o."posSaleId" IS NULL
           AND EXISTS (SELECT 1 FROM "payments" p WHERE p."orderId" = o."id" AND p."status" = 'success' AND p."paidAt" >= ${start})
+          AND NOT EXISTS (SELECT 1 FROM "order_returns" r WHERE r."replacementOrderId" = o."id")
           AND NOT EXISTS (SELECT 1 FROM "membership_accruals" a WHERE a."orderId" = o."id")
         ORDER BY o."id" FOR UPDATE OF o`);
       const orders = await transaction.order.findMany({ where: { id: { in: rows.map((row) => row.id) } }, include: { payments: { where: { status: 'success', paidAt: { not: null } } } } });
@@ -32,11 +34,13 @@ export async function countPastOrders(prisma: PrismaClient, { apply }: { apply: 
       let amount = new Prisma.Decimal(0);
       let counted = 0;
       for (const { order, paidAt } of paid) {
+        // Returned items do not count.
+        const kept = await returnsNet(transaction, { orderId: order.id });
         const done = await countOrderForMembership(transaction, order, paidAt);
         if (!done) continue;
         counted += 1;
         customers.add(done.profile.id);
-        amount = amount.plus(order.subtotal).minus(order.merchandiseDiscount).minus(order.manualDiscountAmount);
+        amount = amount.plus(order.subtotal).minus(order.merchandiseDiscount).minus(order.manualDiscountAmount).plus(kept);
       }
       const years = await transaction.customerMembershipYear.findMany({ where: { year, customerProfileId: { in: [...customers] } }, include: { activeTierVersion: true } });
       const tiers: Record<string, number> = {};

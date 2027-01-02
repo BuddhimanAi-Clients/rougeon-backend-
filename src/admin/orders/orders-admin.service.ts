@@ -25,6 +25,7 @@ import { resolvePrDelivery } from '../../shared/shipping/pr-delivery.js';
 import { createEmailOutbox } from '../../shared/email/email.service.js';
 import { webOrderConfirmedEmail } from '../../shared/email/email-templates.js';
 import type { ListOrdersQuery, RefundOrderBody, UpdateDeliveryBody, UpdateOrderStatusBody } from './orders-admin.schemas.js';
+import { returnsOf } from '../returns/return.service.js';
 import * as orderRepository from './orders-admin.repository.js';
 
 type OrderState = NonNullable<Awaited<ReturnType<typeof orderRepository.findOrderState>>>;
@@ -54,7 +55,7 @@ export async function getPendingPayments(query: ListOrdersQuery) {
 export async function getOrder(id: string) {
   const order = await orderRepository.findOrder(id);
   if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
-  return { ...withPrivateProofUrls(order), nextStatuses: nextStatuses(order) };
+  return { ...withPrivateProofUrls(order), nextStatuses: nextStatuses(order), returns: await returnsOf({ orderId: id }) };
 }
 
 function withPrivateProofUrls<T extends { id: string; payments: Array<{ id: string; screenshotObjectKey: string | null; screenshotUrl: string | null }> }>(order: T) {
@@ -242,6 +243,7 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
     if ((await orderRepository.lockOrder(transaction, id)).length === 0) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     const order = await orderRepository.findOrderForRefund(transaction, id);
     if (!order) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
+    if (order.replacementFor) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'This order replaces returned items. Cancel it from its return, where the money is settled too.');
     // An Admin typed a social order, so a mistake or a change of mind can be undone.
     const isSocial = order.source !== OrderSource.website;
     if (order.paymentMethod !== WebPaymentMethod.cod && !isSocial) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Only prepaid COD advances can be refunded here. POS sales and full QR orders are not refundable.');

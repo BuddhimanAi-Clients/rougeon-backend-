@@ -34,7 +34,7 @@ export async function listPosSales(query: ListPosSalesQuery) {
       include: {
         staff: { select: { id: true, name: true, email: true, role: true } },
         customerProfile: { select: { id: true, fullName: true, normalizedPhone: true } },
-        _count: { select: { items: true } },
+        _count: { select: { items: true, returns: { where: { cancelledAt: null } } } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       ...paginationArgs(query),

@@ -106,6 +106,13 @@ turned alerts on.
 
 ---
 
+### Returns and replacements
+
+After delivery, or for a counter sale, an Admin opens the purchase, picks the items that come back and the reason, and
+chooses money back or a replacement. The panel shows who pays how much. The Admin settles the money with the customer and
+marks it, then packs and sends the replacement as a normal order. The customer sends the old item back; the Admin marks it
+good (back in stock), damaged, or not coming. Rules: `admin.md`, "Returns and replacements".
+
 ### Orders and membership
 
 Every paid sale counts towards the yearly spend of one `customer_profiles` row: POS sales with a customer, website orders

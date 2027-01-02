@@ -8,6 +8,7 @@ import { reverseOrderMembership } from '../membership/membership.service.js';
 import { changeInventory } from '../inventory/inventory.service.js';
 import { notifyParcel, pushWaitingNotifications } from '../notifications/notification.service.js';
 import { carrierOutcome, createNcmOrder, fetchOrderCancelled, fetchOrderDetails, fetchStatusHistory, localPhone, ncmConfigured, NcmRejectedError, rupees, vendorReference } from './ncm-client.js';
+import { assertReplacementPaid } from '../orders/returns.js';
 import { SELF_PICKUP } from './delivery-types.js';
 import * as repository from './shipping.repository.js';
 import { pickupBranch as defaultPickupBranch } from './rates.service.js';
@@ -48,6 +49,7 @@ export async function bookNcmShipment(orderId: string, input: BookingInput) {
     const current = await repository.orderForBooking(tx, orderId);
     if (!current) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     assertNotPickup(current);
+    assertReplacementPaid(current.replacementFor);
     if (current.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
     // "shipped" without a booking was marked by hand; it can still be booked.
     if (current.status !== OrderStatus.packed && current.status !== OrderStatus.shipped) throw new AppError(409, 'ORDER_NOT_PACKED', 'Pack the order before booking delivery');
@@ -134,6 +136,7 @@ export async function linkNcmShipment(orderId: string, carrierOrderId: string) {
     const current = await repository.orderForBooking(tx, orderId);
     if (!current) throw new AppError(404, 'ORDER_NOT_FOUND', 'Order was not found');
     assertNotPickup(current);
+    assertReplacementPaid(current.replacementFor);
     if (current.shipment?.bookingStatus === ShipmentBookingStatus.booked) throw new AppError(409, 'SHIPMENT_ALREADY_BOOKED', 'This order already has a Nepal Can Move shipment');
     if (bookingInProgress(current.shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is already in progress');
     // The parcel may have left before anyone marked it packed.

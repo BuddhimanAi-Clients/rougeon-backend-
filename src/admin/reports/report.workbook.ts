@@ -127,6 +127,9 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
   line('Named customers who bought', s.customers.buyers, p.customers.buyers, WHOLE, 'Walk-ins and website guests are not counted.');
   line('New customer profiles', s.customers.newProfiles, p.customers.newProfiles, WHOLE);
   line('Cancelled website orders', s.cancelled.count, p.cancelled.count, WHOLE, `Worth Rs ${s.cancelled.value.toLocaleString('en-IN')}.`);
+  line('Returns and replacements', s.returns.count, p.returns.count, WHOLE, `${s.returns.units} piece${s.returns.units === 1 ? '' : 's'} given back; ${s.returns.replacements} return${s.returns.replacements === 1 ? '' : 's'} with something sent instead.`);
+  line('Value of returned goods (Rs)', s.returns.value, p.returns.value, MONEY, `Already taken off net sales. New goods worth Rs ${s.returns.replacedValue.toLocaleString('en-IN')} were sent instead and are counted in net sales.`);
+  line('Courier cost of returns paid by the store (Rs)', s.returns.courierCost, p.returns.courierCost, MONEY, 'Not taken off the profit above.');
   line('Refunds paid back (Rs)', s.refunds.amount, p.refunds.amount, MONEY, `${s.refunds.count} refund${s.refunds.count === 1 ? '' : 's'} completed.`);
   summary.addRow([]);
   section('Needs attention');
@@ -236,6 +239,14 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
     { header: 'Date and time', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Product', key: 'product', width: 26 }, { header: 'Colour', key: 'color', width: 11 }, { header: 'Size', key: 'size', width: 8 }, { header: 'SKU', key: 'sku', width: 22 },
     { header: 'Change', key: 'changeQty', format: '+#,##0;-#,##0;0', width: 9 }, { header: 'Why', key: 'reason', width: 22 }, { header: 'Where', key: 'source', width: 10 }, { header: 'Reference', key: 'referenceId', width: 28 },
   ], data.logs.map((log) => { const variant = data.variantById.get(log.variantId); return { at: local(log.createdAt), product: variant?.product.name ?? '', color: variant?.color ?? '', size: variant?.size ?? '', sku: variant?.sku ?? '', changeQty: log.changeQty, reason: log.reason === 'web_order' && log.source === 'admin' ? 'Social order' : reasonLabels[log.reason] ?? log.reason, source: log.source, referenceId: log.referenceId }; }), 'Every stock change in the period.');
+  table(workbook, 'Returns and replacements', [
+    { header: 'Recorded', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Return', key: 'returnNumber', width: 24 }, { header: 'Order / ticket', key: 'reference', width: 24 }, { header: 'Bought on', key: 'channel', width: 10 }, { header: 'Customer', key: 'customer', width: 20 }, { header: 'Phone', key: 'phone', width: 14 },
+    { header: 'Reason', key: 'reason', width: 14 }, { header: 'Whose mistake', key: 'fault', width: 10 }, { header: 'Pieces back', key: 'units', format: WHOLE, width: 8 }, { header: 'Returned value (Rs)', key: 'credit', format: MONEY, width: 13 },
+    { header: 'New pieces', key: 'newUnits', format: WHOLE, width: 8 }, { header: 'New goods (Rs)', key: 'goods', format: MONEY, width: 13 }, { header: 'Replacement order', key: 'replacement', width: 24 },
+    { header: 'Delivery paid by customer (Rs)', key: 'deliveryCharge', format: MONEY, width: 14 }, { header: 'Delivery paid by store (Rs)', key: 'storeDelivery', format: MONEY, width: 14 }, { header: 'Courier money given back (Rs)', key: 'courierRefund', format: MONEY, width: 14 },
+    { header: 'Customer pays (+) or gets back (-) (Rs)', key: 'balance', format: MONEY, width: 16 }, { header: 'Money', key: 'money', width: 18 }, { header: 'Recorded by', key: 'recordedBy', width: 14 },
+  ], data.returnRows.map((row) => ({ ...row, at: local(row.at), credit: rupees(row.credit), goods: rupees(row.goods), deliveryCharge: rupees(row.deliveryCharge), storeDelivery: rupees(row.storeDelivery), courierRefund: rupees(row.courierRefund), balance: rupees(row.balance), money: row.balance === 0 ? '' : row.paid ? 'Settled' : row.byCourier ? 'Courier collects' : 'Still open' })),
+  'Every return recorded in the period. Cancelled returns are left out.');
   table(workbook, 'Cancellations and refunds', [
     { header: 'Type', key: 'type', width: 12 }, { header: 'Date', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Order', key: 'orderNumber', width: 16 }, { header: 'Customer', key: 'customer', width: 20 },
     { header: 'Order total (Rs)', key: 'total', format: MONEY, width: 13 }, { header: 'Refund (Rs)', key: 'amount', format: MONEY, width: 13 }, { header: 'Paid before cancelling', key: 'paid', width: 12 }, { header: 'Refund status', key: 'refundStatus', width: 12 }, { header: 'Reason or reference', key: 'reason', width: 30 },
@@ -254,6 +265,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
     '• A website order counts on the day its payment was verified (when stock left the shelf). A POS sale counts when it was rung up.',
     '• Net sales are what customers paid for goods after offers, member discounts and discounts given by hand. Delivery charges are not included.',
     '• Cancelled website orders are not counted as sales. PR giveaways are not sales: they are listed on their own sheet with their cost.',
+    '• A return counts on the day it is recorded: the returned goods come off net sales and the goods sent instead are added. The original sale stays as it was.',
     '• Cost of a piece: the average landed cost of the factory deliveries recorded in Purchasing (factory price plus freight, duty and other costs).',
     '  If a variant has no delivery recorded, the cost price typed on the product page is used. If neither exists, the cost is "missing" and the',
     '  sale is left out of the profit, so the profit is never guessed. The Summary sheet shows how much of the sales had a known cost.',
