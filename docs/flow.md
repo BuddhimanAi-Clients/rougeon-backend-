@@ -44,7 +44,7 @@ Admins hear about new orders and screenshots at once: the bell in the panel, and
 turned alerts on.
 
 #### Orders taken in chat or by phone
-1. The Admin agrees the order with the customer, fills in Orders → New social order, and can copy a message with the amount to pay.
+1. The Admin agrees the order with the customer, fills in Orders → New social order, and can copy a message with the amount to pay. A discount (percentage or rupees, with a reason) can be taken off the products.
 2. The customer pays the advance (cash on delivery) or everything (full payment). The Admin checks the money arrived and types the amount; what is left is worked out and is what the courier collects.
 3. The order is created as `confirmed` and stock is deducted at once. From there it follows the website flow: pack, book Nepal Can Move, track.
 4. Self pickup / own rider: when the customer comes to the store or sends their own Pathao or inDrive rider, the Admin chooses that instead of Nepal Can Move. Only the products are charged, in full, and the order is marked handed over (`delivered`) when it leaves the store.

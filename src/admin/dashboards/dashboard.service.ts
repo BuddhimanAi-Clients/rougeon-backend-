@@ -39,12 +39,13 @@ function boundaries(query: DashboardSalesQuery) {
 
 export async function sales(query: DashboardSalesQuery) {
   const { label, start, end } = boundaries(query);
-  const [aggregate, products, giveaways, discounts, giveawayDelivery] = await Promise.all([
+  const [aggregate, products, giveaways, discounts, giveawayDelivery, orderDiscounts] = await Promise.all([
     dashboardRepository.aggregateSales(start, end),
     dashboardRepository.aggregateProductSales(start, end),
     dashboardRepository.aggregateGiveaways(start, end),
     dashboardRepository.aggregateDiscounts(start, end),
     dashboardRepository.aggregateGiveawayDelivery(start, end),
+    dashboardRepository.aggregateOrderDiscounts(start, end),
   ]);
   // Delivery charges pass through to the courier, so sales count only what the clothes sold for.
   const webSales = aggregate.webTotal.minus(aggregate.webDelivery);
@@ -76,7 +77,8 @@ export async function sales(query: DashboardSalesQuery) {
     topProducts,
     // PR giveaways: free at the till, so not in sales or units sold.
     prGiveaways: { sales: giveaways.sales, units: giveaways.units, value: Number(giveaways.value.toFixed(2)), parcels: giveawayDelivery.parcels, deliveryFee: Number(giveawayDelivery.fee.toFixed(2)) },
-    discounts: { manualSales: discounts.sales, manual: Number(discounts.manual.toFixed(2)), member: Number(discounts.member.toFixed(2)) },
+    // `manual` is the POS and social orders together.
+    discounts: { manualSales: discounts.sales, manualOrders: orderDiscounts.orders, manual: Number(discounts.manual.plus(orderDiscounts.manual).toFixed(2)), member: Number(discounts.member.toFixed(2)) },
   };
 }
 

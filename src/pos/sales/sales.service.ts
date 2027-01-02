@@ -36,6 +36,7 @@ import { posReceiptEmail } from '../../shared/email/email-templates.js';
 import { logger } from '../../configs/logger.config.js';
 import { notifyPrParcel, pushWaitingNotifications } from '../../shared/notifications/notification.service.js';
 import { createPrDeliveryOrder, resolvePrDelivery, serializePrDelivery, type PrDeliveryInput } from '../../shared/shipping/pr-delivery.js';
+import { discountOff } from '../../shared/orders/manual-discount.js';
 import { resolvePosPayment, type SplitInput } from './payment-split.js';
 
 export type CreateSaleInput = {
@@ -121,15 +122,11 @@ export function manualDiscountFor(input: ManualDiscountInput | undefined, afterM
   const zero = new Prisma.Decimal(0);
   if (!input) return { percent: zero, amount: zero };
   if (input.kind === 'pr') return { percent: new Prisma.Decimal(100), amount: afterMember };
-  if (input.percent !== undefined) {
-    const percent = new Prisma.Decimal(input.percent);
-    return { percent, amount: afterMember.mul(percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP) };
-  }
-  const amount = new Prisma.Decimal(input.amount ?? 0);
-  if (amount.gt(afterMember)) {
+  const discount = discountOff(input, afterMember);
+  if (discount.amount.gt(afterMember)) {
     throw new AppError(422, 'POS_DISCOUNT_TOO_LARGE', `The discount is more than the ticket total of Rs. ${afterMember.toFixed(2)}.`);
   }
-  return { percent: afterMember.isZero() ? zero : amount.mul(100).div(afterMember).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP), amount };
+  return discount;
 }
 
 export type CreateOfflineSaleInput = CreateSaleInput & {

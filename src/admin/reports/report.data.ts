@@ -166,7 +166,7 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
 
   const lines: SaleLine[] = [];
   const giveaways: GiveawayLine[] = [];
-  const webOrderRows: Array<{ at: Date; orderNumber: string; source: string; handle: string; status: string; customer: string; phone: string; city: string; paymentMethod: string; items: number; units: number; merchandise: number; memberDiscount: number; net: number; shipping: number; total: number; advance: number; codToCollect: number; cancelled: boolean }> = [];
+  const webOrderRows: Array<{ at: Date; orderNumber: string; source: string; handle: string; status: string; customer: string; phone: string; city: string; paymentMethod: string; items: number; units: number; merchandise: number; memberDiscount: number; manualDiscount: number; manualReason: string; net: number; shipping: number; total: number; advance: number; codToCollect: number; cancelled: boolean }> = [];
   for (const order of webOrders) {
     const paidAt = order.payments[0]?.paidAt;
     // Counted once, on the day its first payment was verified.
@@ -175,27 +175,29 @@ export async function gatherPeriod(from: string, to: string, now = new Date()) {
     const isCancelled = order.status === OrderStatus.cancelled;
     const merchandise = order.items.reduce((sum, item) => sum + toPaisa(item.price) * item.qty, 0);
     const memberDiscount = toPaisa(order.merchandiseDiscount);
+    const manualDiscount = toPaisa(order.manualDiscountAmount);
     webOrderRows.push({
       at: paidAt, orderNumber: order.orderNumber, source: ORDER_SOURCES[order.source], handle: order.sourceHandle ?? '', status: order.status, customer, phone: order.customerProfile?.normalizedPhone ?? order.guestPhone ?? '', city: order.guestCity ?? '',
       paymentMethod: order.paymentMethod === 'cod' ? 'Cash on delivery' : 'QR (prepaid)',
       items: order.items.length, units: order.items.reduce((sum, item) => sum + item.qty, 0),
-      merchandise, memberDiscount, net: merchandise - memberDiscount, shipping: toPaisa(order.shippingFee), total: toPaisa(order.total),
+      merchandise, memberDiscount, manualDiscount, manualReason: order.manualDiscountReason ?? '', net: merchandise - memberDiscount - manualDiscount, shipping: toPaisa(order.shippingFee), total: toPaisa(order.total),
       advance: toPaisa(order.advancePaymentAmount), codToCollect: toPaisa(order.codCollectionAmount), cancelled: isCancelled,
     });
     if (isCancelled) continue;
     const memberShares = order.items.map((item) => toPaisa(item.discountAmount));
     // Line discounts should add up to the order's; if not, spread the order's figure.
     const lineMember = memberShares.reduce((a, b) => a + b, 0) === memberDiscount ? memberShares : allocate(memberDiscount, order.items.map((item) => toPaisa(item.price) * item.qty));
+    const afterMember = order.items.map((item, index) => toPaisa(item.price) * item.qty - lineMember[index]!);
+    const manualShares = allocate(manualDiscount, afterMember);
     order.items.forEach((item, index) => {
-      const gross = toPaisa(item.price) * item.qty;
       const listPrice = item.originalPrice && item.originalPrice.gt(item.price) ? toPaisa(item.originalPrice) : toPaisa(item.price);
-      const net = gross - lineMember[index]!;
+      const net = afterMember[index]! - manualShares[index]!;
       const cost = costOf(item.variantId);
       const totalCost = cost.unitCost === null ? null : cost.unitCost * item.qty;
       lines.push({
         at: paidAt, channel: 'Website', reference: order.orderNumber, referenceId: order.id, variantId: item.variantId, productId: variantById.get(item.variantId)?.productId ?? null,
         productName: item.productName, category: categoryOf(item.variantId), sku: item.variantSku, color: item.variantColor, size: item.variantSize, qty: item.qty,
-        unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: lineMember[index]!, manualDiscount: 0, net,
+        unitPrice: toPaisa(item.price), offerDiscount: (listPrice - toPaisa(item.price)) * item.qty, memberDiscount: lineMember[index]!, manualDiscount: manualShares[index]!, net,
         unitCost: cost.unitCost, cost: totalCost, costSource: cost.source, profit: totalCost === null ? null : net - totalCost,
         customer, staff: 'Website', paymentMethod: order.paymentMethod === 'cod' ? 'Cash on delivery' : 'QR (prepaid)',
       });

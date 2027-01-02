@@ -36,7 +36,7 @@ export async function countPastOrders(prisma: PrismaClient, { apply }: { apply: 
         if (!done) continue;
         counted += 1;
         customers.add(done.profile.id);
-        amount = amount.plus(order.subtotal).minus(order.merchandiseDiscount);
+        amount = amount.plus(order.subtotal).minus(order.merchandiseDiscount).minus(order.manualDiscountAmount);
       }
       const years = await transaction.customerMembershipYear.findMany({ where: { year, customerProfileId: { in: [...customers] } }, include: { activeTierVersion: true } });
       const tiers: Record<string, number> = {};

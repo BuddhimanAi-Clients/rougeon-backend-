@@ -278,6 +278,7 @@ export async function syncNcmShipment(orderId: string) {
             merchandiseDiscount: order.merchandiseDiscount,
             membershipDiscountPercent: order.membershipDiscountPercent,
             tierName: tierName(order.membershipTierSnapshot),
+            manualDiscount: order.manualDiscountAmount,
             shippingDeliveryFee: order.shippingDeliveryFee,
             shippingPickupFee: order.shippingPickupFee,
             shippingFee: order.shippingFee,

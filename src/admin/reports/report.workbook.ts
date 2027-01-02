@@ -111,7 +111,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
   section('Discounts and giveaways');
   line('Offer markdowns (Rs)', s.discounts.offers, p.discounts.offers, MONEY, 'Normal price minus offer price, for pieces sold on offer.');
   line('Member discounts (Rs)', s.discounts.member, p.discounts.member, MONEY);
-  line('Till discounts (Rs)', s.discounts.manual, p.discounts.manual, MONEY, 'Discounts the cashier gave at the POS.');
+  line('Manual discounts (Rs)', s.discounts.manual, p.discounts.manual, MONEY, 'Discounts given by hand: at the POS, or by an Admin on a social order.');
   line('PR giveaway pieces', s.giveaways.units, p.giveaways.units, WHOLE, `${s.giveaways.tickets} giveaway tickets, worth Rs ${s.giveaways.retailValue.toLocaleString('en-IN')} at normal price, costing Rs ${s.giveaways.cost.toLocaleString('en-IN')} (known costs).`);
   line('PR delivery fees (Rs)', s.giveaways.deliveryFee, p.giveaways.deliveryFee, MONEY, 'Courier fees the store pays for PR parcels, at the rate quoted when they were made. Not taken off the profit above.');
   summary.addRow([]);
@@ -183,7 +183,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
     { header: 'Date and time', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Channel', key: 'channel', width: 9 }, { header: 'Order / ticket', key: 'reference', width: 16 },
     { header: 'Product', key: 'productName', width: 26 }, { header: 'Category', key: 'category', width: 13 }, { header: 'Colour', key: 'color', width: 11 }, { header: 'Size', key: 'size', width: 8 }, { header: 'SKU', key: 'sku', width: 22 },
     { header: 'Pieces', key: 'qty', format: WHOLE, width: 8 }, { header: 'Unit price (Rs)', key: 'unitPrice', format: MONEY, width: 12 },
-    { header: 'Offer markdown (Rs)', key: 'offerDiscount', format: MONEY, width: 12 }, { header: 'Member discount (Rs)', key: 'memberDiscount', format: MONEY, width: 12 }, { header: 'Till discount (Rs)', key: 'manualDiscount', format: MONEY, width: 12 },
+    { header: 'Offer markdown (Rs)', key: 'offerDiscount', format: MONEY, width: 12 }, { header: 'Member discount (Rs)', key: 'memberDiscount', format: MONEY, width: 12 }, { header: 'Manual discount (Rs)', key: 'manualDiscount', format: MONEY, width: 12 },
     { header: 'Net sale (Rs)', key: 'net', format: MONEY, width: 12 }, { header: 'Cost (Rs)', key: 'cost', format: MONEY, width: 12 }, { header: 'Gross profit (Rs)', key: 'profit', format: MONEY, width: 12 }, { header: 'Cost from', key: 'costSource', width: 22 },
     { header: 'Customer', key: 'customer', width: 20 }, { header: 'Cashier', key: 'staff', width: 14 }, { header: 'Paid by', key: 'paymentMethod', width: 16 },
   ], data.lines.map((row) => ({ ...row, at: local(row.at), unitPrice: rupees(row.unitPrice), offerDiscount: rupees(row.offerDiscount), memberDiscount: rupees(row.memberDiscount), manualDiscount: rupees(row.manualDiscount), net: rupees(row.net), cost: row.cost === null ? null : rupees(row.cost), profit: row.profit === null ? null : rupees(row.profit), costSource: costLabel(row.costSource) })),
@@ -191,14 +191,14 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
   table(workbook, 'Website orders', [
     { header: 'Paid on', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Order', key: 'orderNumber', width: 16 }, { header: 'Ordered on', key: 'source', width: 12 }, { header: 'Username', key: 'handle', width: 16 }, { header: 'Status now', key: 'status', width: 11 }, { header: 'Customer', key: 'customer', width: 20 }, { header: 'Phone', key: 'phone', width: 14 }, { header: 'City', key: 'city', width: 12 },
     { header: 'Payment', key: 'paymentMethod', width: 16 }, { header: 'Lines', key: 'items', format: WHOLE, width: 7 }, { header: 'Pieces', key: 'units', format: WHOLE, width: 8 },
-    { header: 'Goods (Rs)', key: 'merchandise', format: MONEY, width: 12 }, { header: 'Member discount (Rs)', key: 'memberDiscount', format: MONEY, width: 12 }, { header: 'Net goods (Rs)', key: 'net', format: MONEY, width: 12 },
+    { header: 'Goods (Rs)', key: 'merchandise', format: MONEY, width: 12 }, { header: 'Member discount (Rs)', key: 'memberDiscount', format: MONEY, width: 12 }, { header: 'Manual discount (Rs)', key: 'manualDiscount', format: MONEY, width: 12 }, { header: 'Discount reason', key: 'manualReason', width: 18 }, { header: 'Net goods (Rs)', key: 'net', format: MONEY, width: 12 },
     { header: 'Delivery (Rs)', key: 'shipping', format: MONEY, width: 11 }, { header: 'Order total (Rs)', key: 'total', format: MONEY, width: 12 }, { header: 'Advance paid (Rs)', key: 'advance', format: MONEY, width: 12 }, { header: 'COD to collect (Rs)', key: 'codToCollect', format: MONEY, width: 12 },
-  ], data.webOrderRows.map((row) => ({ ...row, at: local(row.at), merchandise: rupees(row.merchandise), memberDiscount: rupees(row.memberDiscount), net: rupees(row.net), shipping: rupees(row.shipping), total: rupees(row.total), advance: rupees(row.advance), codToCollect: rupees(row.codToCollect) })),
+  ], data.webOrderRows.map((row) => ({ ...row, at: local(row.at), merchandise: rupees(row.merchandise), memberDiscount: rupees(row.memberDiscount), manualDiscount: rupees(row.manualDiscount), net: rupees(row.net), shipping: rupees(row.shipping), total: rupees(row.total), advance: rupees(row.advance), codToCollect: rupees(row.codToCollect) })),
   'Website orders, and orders agreed in chat or by phone, whose payment was verified in the period. Orders cancelled since are listed with status "cancelled" and left out of sales.');
   table(workbook, 'POS sales', [
     { header: 'Date and time', key: 'at', format: DATE_TIME, width: 16 }, { header: 'Ticket', key: 'saleNumber', width: 16 }, { header: 'Cashier', key: 'cashier', width: 14 }, { header: 'Customer', key: 'customer', width: 18 }, { header: 'Phone', key: 'phone', width: 14 },
     { header: 'Paid by', key: 'paymentMethod', width: 12 }, { header: 'Pieces', key: 'units', format: WHOLE, width: 8 }, { header: 'Subtotal (Rs)', key: 'subtotal', format: MONEY, width: 12 },
-    { header: 'Member discount (Rs)', key: 'memberDiscount', format: MONEY, width: 12 }, { header: 'Till discount (Rs)', key: 'manualDiscount', format: MONEY, width: 12 }, { header: 'Discount reason', key: 'manualReason', width: 18 },
+    { header: 'Member discount (Rs)', key: 'memberDiscount', format: MONEY, width: 12 }, { header: 'Manual discount (Rs)', key: 'manualDiscount', format: MONEY, width: 12 }, { header: 'Discount reason', key: 'manualReason', width: 18 },
     { header: 'Total (Rs)', key: 'total', format: MONEY, width: 12 }, { header: 'Cash (Rs)', key: 'cash', format: MONEY, width: 11 }, { header: 'QR (Rs)', key: 'qr', format: MONEY, width: 11 },
     { header: 'PR giveaway', key: 'pr', width: 9 }, { header: 'PR given to', key: 'prRecipient', width: 16 }, { header: 'Needs review', key: 'needsReview', width: 9 },
   ], data.posRows.map((row) => ({ ...row, at: local(row.at), subtotal: rupees(row.subtotal), memberDiscount: rupees(row.memberDiscount), manualDiscount: rupees(row.manualDiscount), total: rupees(row.total), cash: rupees(row.cash), qr: rupees(row.qr), pr: row.prCancelled ? 'Cancelled' : row.pr ? 'Yes' : '', needsReview: row.needsReview ? 'Yes' : '' })));
@@ -252,7 +252,7 @@ export async function reportWorkbook(report: Report, data: PeriodData, previous:
     '',
     '• Dates and times are Nepal time. A day runs from midnight to midnight.',
     '• A website order counts on the day its payment was verified (when stock left the shelf). A POS sale counts when it was rung up.',
-    '• Net sales are what customers paid for goods after offers, member discounts and till discounts. Delivery charges are not included.',
+    '• Net sales are what customers paid for goods after offers, member discounts and discounts given by hand. Delivery charges are not included.',
     '• Cancelled website orders are not counted as sales. PR giveaways are not sales: they are listed on their own sheet with their cost.',
     '• Cost of a piece: the average landed cost of the factory deliveries recorded in Purchasing (factory price plus freight, duty and other costs).',
     '  If a variant has no delivery recorded, the cost price typed on the product page is used. If neither exists, the cost is "missing" and the',

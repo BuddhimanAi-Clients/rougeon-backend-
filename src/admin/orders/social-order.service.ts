@@ -4,6 +4,7 @@ import { logger } from '../../configs/logger.config.js';
 import { normalizeNepalPhone } from '../../shared/customers/customer.service.js';
 import { findOrCreateOrderCustomer } from '../../shared/customers/order-customer.service.js';
 import { AppError } from '../../shared/errors/app-error.js';
+import { discountOff, type DiscountInput } from '../../shared/orders/manual-discount.js';
 import { splitPayment, splitReceived } from '../../shared/orders/payment-split.js';
 import { priceVariant } from '../../shared/promotions/sale-pricing.js';
 import { getActiveSales } from '../../shared/promotions/sale.service.js';
@@ -44,6 +45,15 @@ async function priceItems(transaction: Prisma.TransactionClient, items: SocialOr
   return { lines, problems, subtotal: lines.reduce((sum, line) => sum.plus(line.lineTotal), new Prisma.Decimal(0)) };
 }
 
+/** What the Admin takes off the goods, after any running offer. */
+function takeOff(discount: DiscountInput | undefined, subtotal: Prisma.Decimal) {
+  const none = { percent: new Prisma.Decimal(0), amount: new Prisma.Decimal(0), problem: null };
+  if (!discount) return none;
+  const off = discountOff(discount, subtotal);
+  if (off.amount.gt(subtotal)) return { ...none, problem: `The discount is more than the products cost (Rs ${subtotal.toFixed(2)}).` };
+  return { ...off, problem: null };
+}
+
 /** Full payment needs no advance percentage; cash on delivery uses the website's. */
 async function paymentSettings(transaction: Prisma.TransactionClient, paymentMethod: 'qr' | 'cod') {
   const configuration = await orderRepository.findActiveQrConfiguration(transaction);
@@ -66,7 +76,8 @@ export async function previewSocialOrder(input: SocialOrderPreviewBody) {
   return orderRepository.runOrderTransaction(async (transaction) => {
     const priced = await priceItems(transaction, input.items);
     const { advancePercent } = await paymentSettings(transaction, input.paymentMethod);
-    const split = quote && splitPayment({ paymentMethod: input.paymentMethod, merchandise: priced.subtotal, shippingFee: quote.total, advancePercent });
+    const discount = takeOff(input.discount, priced.subtotal);
+    const split = quote && splitPayment({ paymentMethod: input.paymentMethod, merchandise: priced.subtotal.minus(discount.amount), shippingFee: quote.total, advancePercent });
     return {
       lines: priced.lines.map((line) => ({
         variantId: line.variant.id, price: line.price.toFixed(2), originalPrice: line.originalPrice?.toFixed(2) ?? null, saleName: line.saleName,
@@ -74,6 +85,7 @@ export async function previewSocialOrder(input: SocialOrderPreviewBody) {
       })),
       problems: priced.problems,
       subtotal: priced.subtotal.toFixed(2),
+      discount: { percent: discount.percent.toFixed(2), amount: discount.amount.toFixed(2), problem: discount.problem },
       advancePercent: advancePercent.toFixed(2),
       delivery: quote && split && { fee: quote.total.toFixed(2), deliveryType: quote.deliveryType, total: split.total.toFixed(2), payNow: split.advance.toFixed(2), payCourier: split.collection.toFixed(2) },
     };
@@ -92,7 +104,9 @@ async function saveOrder(adminId: string, input: SocialOrderBody) {
     const { lines, problems, subtotal } = await priceItems(transaction, input.items);
     if (problems.length) throw new AppError(409, 'INSUFFICIENT_STOCK', problems.map((problem) => problem.message).join('. '));
     const { qrConfigurationId, advancePercent } = await paymentSettings(transaction, input.paymentMethod);
-    const asked = splitPayment({ paymentMethod: input.paymentMethod, merchandise: subtotal, shippingFee: quote.total, advancePercent });
+    const discount = takeOff(input.discount, subtotal);
+    if (discount.problem) throw new AppError(422, 'DISCOUNT_TOO_LARGE', discount.problem);
+    const asked = splitPayment({ paymentMethod: input.paymentMethod, merchandise: subtotal.minus(discount.amount), shippingFee: quote.total, advancePercent });
     if (!asked.total.equals(input.expectedTotal)) throw new AppError(409, 'PRICES_CHANGED', 'The price or delivery fee just changed. Check the new total with the customer and try again.');
     const split = input.amountReceived ? splitReceived(asked, input.paymentMethod, new Prisma.Decimal(input.amountReceived)) : { ...asked, paymentMethod: input.paymentMethod };
     // Found or made here, so a wrong date of birth stops the form. Confirming the payment counts the order.
@@ -109,6 +123,9 @@ async function saveOrder(adminId: string, input: SocialOrderBody) {
       paymentStatus: OrderPaymentStatus.unpaid,
       paymentMethod: split.paymentMethod === 'cod' ? WebPaymentMethod.cod : WebPaymentMethod.qr,
       subtotal,
+      manualDiscountPercent: discount.percent,
+      manualDiscountAmount: discount.amount,
+      manualDiscountReason: input.discount?.reason ?? null,
       shippingFee: quote.total,
       shippingDeliveryFee: quote.deliveryFee,
       shippingPickupFee: quote.pickupFee,

@@ -368,6 +368,8 @@ Website orders — guest or logged-in — social orders typed in by an Admin, an
 | merchandiseDiscount | decimal | membership discount applied |
 | membershipDiscountPercent | decimal(5,2) | |
 | membershipTierSnapshot | JSON, nullable | tier terms used |
+| manualDiscountPercent, manualDiscountAmount | decimal | given by hand by the Admin on a social order, off the products after any offer; 0 otherwise |
+| manualDiscountReason | text, nullable | why; for the team only |
 | paymentMethod | enum `WebPaymentMethod` | `qr` or `cod` |
 | paymentStatus | enum `OrderPaymentStatus` | summary kept in sync with the latest `payments` row |
 | refundStatus, refundAmount, refundReason, refundRequestedAt, refundCompletedAt, refundReference | nullable | manual refund tracking |

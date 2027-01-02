@@ -234,6 +234,8 @@ export type WebOrderBill = {
   merchandiseDiscount: Money;
   membershipDiscountPercent: Money;
   tierName: string | null;
+  // Given by hand on an order agreed in chat.
+  manualDiscount?: Money;
   shippingDeliveryFee: Money;
   shippingPickupFee: Money;
   shippingFee: Money;
@@ -252,6 +254,7 @@ export type WebOrderBill = {
 function webOrderRows(order: WebOrderBill, stage: 'confirmed' | 'delivered') {
   const rows: BillRow[] = [{ label: 'Subtotal', value: formatMoney(order.subtotal) }];
   if (Number(order.merchandiseDiscount.toFixed(2)) > 0) rows.push({ label: `Member discount${order.tierName ? ` (${order.tierName} ${formatPercent(order.membershipDiscountPercent)})` : ''}`, value: `-${formatMoney(order.merchandiseDiscount)}` });
+  if (order.manualDiscount && Number(order.manualDiscount.toFixed(2)) > 0) rows.push({ label: 'Discount', value: `-${formatMoney(order.manualDiscount)}` });
   rows.push(order.selfPickup ? { label: 'Self pickup', value: 'No delivery fee' } : { label: 'Delivery', value: formatMoney(order.shippingFee) });
   rows.push({ label: 'Order total', value: formatMoney(order.total), strong: true }, ...savingsRow(order.items));
   if (order.paymentMethod === 'cod') {

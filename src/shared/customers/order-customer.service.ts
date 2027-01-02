@@ -38,7 +38,7 @@ export async function findOrCreateOrderCustomer(transaction: Prisma.TransactionC
   return Object.keys(missing).length ? transaction.customerProfile.update({ where: { id: profile.id }, data: missing }) : profile;
 }
 
-type PaidOrder = { id: string; userId: string | null; customerProfileId: string | null; guestName: string | null; guestPhone: string | null; guestEmail: string | null; subtotal: Prisma.Decimal; merchandiseDiscount: Prisma.Decimal };
+type PaidOrder = { id: string; userId: string | null; customerProfileId: string | null; guestName: string | null; guestPhone: string | null; guestEmail: string | null; subtotal: Prisma.Decimal; merchandiseDiscount: Prisma.Decimal; manualDiscountAmount: Prisma.Decimal };
 
 /** Counts a paid order towards its customer's membership, whoever placed it and however. */
 export async function countOrderForMembership(transaction: Prisma.TransactionClient, order: PaidOrder, now: Date) {
@@ -53,7 +53,7 @@ export async function countOrderForMembership(transaction: Prisma.TransactionCli
   }
   const { membership } = await accrueMembership({
     transaction, customerProfileId: profile.id, source: MembershipAccrualSource.web_order, orderId: order.id,
-    netMerchandiseAmount: order.subtotal.minus(order.merchandiseDiscount), now,
+    netMerchandiseAmount: order.subtotal.minus(order.merchandiseDiscount).minus(order.manualDiscountAmount), now,
   });
   return { profile, eligibleNetSpend: membership.eligibleNetSpend };
 }

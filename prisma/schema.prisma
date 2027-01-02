@@ -588,6 +588,10 @@ model Order {
   merchandiseDiscount Decimal          @default(0) @db.Decimal(12, 2)
   membershipDiscountPercent Decimal    @default(0) @db.Decimal(5, 2)
   membershipTierSnapshot Json?
+  // Given by hand by the Admin who typed in a social order (createdByStaffId).
+  manualDiscountPercent Decimal        @default(0) @db.Decimal(5, 2)
+  manualDiscountAmount  Decimal        @default(0) @db.Decimal(12, 2)
+  manualDiscountReason  String?        @db.Text
   paymentMethod     WebPaymentMethod
   paymentStatus     OrderPaymentStatus
   refundStatus      RefundStatus?

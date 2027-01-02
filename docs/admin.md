@@ -150,10 +150,14 @@ booked, tracked and reported like a website order.
 
 - Body: `requestId` (UUID; the same id never makes a second order), `source`, `sourceHandle?`, `items[{ variantId, qty }]`,
   `customer { name, phone, address, email?, birthday? { dobCalendar: AD | BS, dob { year, month, day } } }`, `branch`, `deliveryType`, `paymentMethod` (`cod` or `qr`),
-  `paymentReceived: true`, `amountReceived?`, `staffNote?`, `expectedTotal`, `bookNow`.
+  `paymentReceived: true`, `amountReceived?`, `discount?`, `staffNote?`, `expectedTotal`, `bookNow`.
 - Prices, running offers, delivery fee and the cash on delivery advance are the website's (`splitPayment` in `src/shared/orders/`).
   `409 PRICES_CHANGED` when the total differs from `expectedTotal`. No membership discount, but the order counts
   towards the membership of the phone number (see "Orders and membership" in `flow.md`). `birthday` is stored when the profile has none.
+- `discount { percent | amount, reason }` is a discount the Admin gives by hand, like at the till: after any running offer, off the
+  products only, never the delivery fee. The reason is required, for the team only. The preview takes it without the reason and
+  answers `discount { percent, amount, problem }`. `expectedTotal`, the advance, the courier's cash, membership, reports and emails all
+  use the lower price. `422 DISCOUNT_TOO_LARGE` above the price of the products. It is set when the order is made and not changed later.
 - `amountReceived` is what the customer really paid; the courier collects the rest. Any amount above 0 is accepted for cash on
   delivery, also below the usual advance. The whole total makes it a full payment. `422 PAYMENT_TOO_HIGH` above the total,
   `422 PAYMENT_INCOMPLETE` for a full payment that is short. Left out, it is the website's amount.
@@ -594,7 +598,8 @@ Accepting more than the supplier still owes returns `422 OVER_RECEIPT` unless `a
 ## PR giveaways and manual discounts (December 2026)
 
 - `GET /admin/dashboards/sales` leaves PR giveaways out of `totalSales`, `saleCount`, `unitsSold` and best sellers, and adds
-  `prGiveaways {sales, units, value, parcels, deliveryFee}` (value at selling price; cancelled parcels are left out) and `discounts {manualSales, manual, member}`.
+  `prGiveaways {sales, units, value, parcels, deliveryFee}` (value at selling price; cancelled parcels are left out) and `discounts {manualSales, manualOrders, manual, member}`.
+  `manual` is POS sales and social orders together; `manualSales` and `manualOrders` say how many of each.
 - `GET /admin/dashboards/stock-value` answers `{value, units, live:{units,value,variants}, draft:{...}}`.
 - `GET /admin/pos-sales?kind=pr|discount` lists PR giveaways or sales with a manual discount.
 - Stock taken out by a giveaway is logged with reason `pr_giveaway`.

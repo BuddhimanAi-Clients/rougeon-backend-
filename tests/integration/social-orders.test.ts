@@ -49,7 +49,8 @@ const form = (extra: Record<string, unknown> = {}) => ({
 });
 async function create(extra: Record<string, unknown> = {}) {
   const body = form(extra);
-  const quoted = await preview({ items: body.items, paymentMethod: body.paymentMethod });
+  const { reason: _reason, ...discount } = (extra.discount ?? {}) as Record<string, unknown>;
+  const quoted = await preview({ items: body.items, paymentMethod: body.paymentMethod, ...(extra.discount ? { discount } : {}) });
   return api('/admin/orders', { method: 'POST', body: { expectedTotal: quoted.body.data?.delivery.total ?? '1', ...body } });
 }
 
@@ -273,6 +274,66 @@ test('a mistake can be cancelled, whichever way it was paid', async () => {
     assert.equal(await stock(tee), 20);
     assert.equal((await api(`/admin/orders/${order.id}/refund`, { method: 'PATCH', body: { action: 'complete' } })).body.data.refundStatus, 'completed');
   }
+});
+
+test('an Admin can take a percentage or an amount off the products, never off delivery', async () => {
+  const fee = Number((await preview()).body.data.delivery.fee);
+  const cod = (await preview({ discount: { percent: '15' } })).body.data;
+  assert.deepEqual(cod.discount, { percent: '15.00', amount: '600.00', problem: null });
+  assert.equal(cod.subtotal, '4000.00');
+  assert.deepEqual([Number(cod.delivery.total), Number(cod.delivery.payNow), cod.delivery.payCourier], [3400 + fee, fee + 340, '3060.00'], 'the advance is a part of the lower price');
+
+  const made = await create({ discount: { percent: '15', reason: 'Loyal customer' }, customer: { name: 'Sita Rai', phone: '9800000015', address: 'Main Road', email: 'sita@example.com' }, bookNow: true });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  const order = made.body.data;
+  assert.deepEqual([Number(order.subtotal), Number(order.manualDiscountPercent), Number(order.manualDiscountAmount), order.manualDiscountReason, Number(order.total), Number(order.codCollectionAmount), order.createdByStaff.id], [4000, 15, 600, 'Loyal customer', 3400 + fee, 3060, adminId]);
+  assert.equal(bookings[0]!.cod_charge, '3060', 'the courier collects the lower amount');
+  const accrual = await prisma.membershipAccrual.findUniqueOrThrow({ where: { orderId: order.id } });
+  assert.equal(Number(accrual.netMerchandiseAmount), 3400, 'membership counts what was really paid');
+  const email = JSON.stringify((await prisma.emailOutbox.findFirstOrThrow()).payload);
+  assert.match(email, /-NPR 600\.00/);
+  assert.doesNotMatch(email, /Loyal customer/, 'the reason is only for the team');
+
+  const fixed = (await create({ paymentMethod: 'qr', discount: { amount: '333.50', reason: 'Price match' } })).body.data;
+  assert.deepEqual([Number(fixed.manualDiscountAmount), Number(fixed.manualDiscountPercent), Number(fixed.total), Number(fixed.payments[0].amount)], [333.5, 8.34, 3666.5 + fee, 3666.5 + fee]);
+});
+
+test('a discount comes after a running offer and can make the products free', async () => {
+  await prisma.saleCampaign.create({ data: { name: 'Winter', percent: 20, scope: SaleScope.all, startsAt: new Date(Date.now() - 60_000) } });
+  const onOffer = (await preview({ discount: { percent: '10' } })).body.data;
+  assert.deepEqual([onOffer.subtotal, onOffer.discount.amount], ['3200.00', '320.00']);
+  const free = await pickup({ discount: { percent: '100', reason: 'Replacement' }, expectedTotal: '0.00' });
+  assert.equal(free.status, 201, JSON.stringify(free.body));
+  assert.deepEqual([free.body.data.status, Number(free.body.data.total)], ['confirmed', 0]);
+});
+
+test('a wrong discount is refused and changes nothing', async () => {
+  const wrong = [{ percent: '10' }, { percent: '10', reason: 'no' }, { percent: '0', reason: 'Loyal customer' }, { percent: '101', reason: 'Loyal customer' }, { amount: '0', reason: 'Loyal customer' }, { amount: '-5', reason: 'Loyal customer' }, { reason: 'Loyal customer' }, { percent: '5', amount: '5', reason: 'Loyal customer' }];
+  for (const discount of wrong) assert.equal((await pickup({ discount })).status, 400, JSON.stringify(discount));
+  const large = (await preview({ discount: { amount: '4000.01' } })).body.data;
+  assert.match(large.discount.problem, /more than the products cost/);
+  const refused = await pickup({ discount: { amount: '4000.01', reason: 'Loyal customer' } });
+  assert.deepEqual([refused.status, refused.body.error?.code ?? refused.body.code], [422, 'DISCOUNT_TOO_LARGE']);
+  const stale = await pickup({ discount: { percent: '10', reason: 'Loyal customer' } });
+  assert.deepEqual([stale.status, stale.body.error?.code ?? stale.body.code], [409, 'PRICES_CHANGED'], 'the total must include the discount');
+  assert.equal(await prisma.order.count(), 0);
+  assert.equal(await stock(tee), 20);
+});
+
+test('the dashboard and the report count a discount once', async () => {
+  const given = (await create({ discount: { amount: '400', reason: 'Bulk purchase' } })).body.data;
+  const cancelled = (await create({ discount: { amount: '100', reason: 'Bulk purchase' } })).body.data;
+  assert.equal((await api(`/admin/orders/${cancelled.id}/refund`, { method: 'PATCH', body: { action: 'request' } })).status, 200);
+  const overview = (await api('/admin/dashboards/sales?range=today')).body;
+  const { discounts, webSales } = overview.data ?? overview;
+  assert.deepEqual([discounts.manualOrders, discounts.manualSales, discounts.manual, webSales], [1, 0, 400, 3600]);
+  const { year, month, day } = localDateParts();
+  const today = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const report = (await api(`/admin/reports?from=${today}&to=${today}`)).body.data;
+  assert.equal(report.summary.discounts.manual, 400);
+  assert.equal(report.summary.netSales, 3600);
+  assert.deepEqual(report.orderSources, [{ source: 'Instagram', orders: 1, units: 2, netSales: 3600 }]);
+  assert.equal(Number(given.total), 3600 + Number(given.shippingFee));
 });
 
 test('reports say where online orders came from', async () => {

@@ -104,6 +104,16 @@ export async function aggregateDiscounts(start: Date, end: Date) {
   return { sales: Number(row?.sales ?? 0n), manual: row?.amount ?? new Prisma.Decimal(0), member: row?.member ?? new Prisma.Decimal(0) };
 }
 
+/** Money an Admin took off online orders by hand, counted on the day they were paid, like the sales themselves. */
+export async function aggregateOrderDiscounts(start: Date, end: Date) {
+  const result = await prisma.order.aggregate({
+    where: { manualDiscountAmount: { gt: 0 }, status: { not: OrderStatus.cancelled }, payments: { some: { status: PaymentStatus.success, paidAt: { gte: start, lt: end } } } },
+    _count: true,
+    _sum: { manualDiscountAmount: true },
+  });
+  return { orders: result._count, manual: result._sum.manualDiscountAmount ?? new Prisma.Decimal(0) };
+}
+
 /** What the store pays the courier for PR parcels made in a period (cancelled ones left out). */
 export async function aggregateGiveawayDelivery(start: Date, end: Date) {
   const result = await prisma.order.aggregate({
