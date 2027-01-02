@@ -30,6 +30,17 @@ export async function quoteMembership(transaction: Transaction, customerProfileI
   return { year, membershipYearId: record.id, tier: record.activeTierVersion as TierVersion | null, discountPercent: record.activeTierVersion?.discountPercent ?? new Prisma.Decimal(0), eligibleNetSpend: record.eligibleNetSpend };
 }
 
+/** The better tier this yearly spend reaches, or null when it stays as it is. */
+async function reachedTier(transaction: Transaction, spend: Prisma.Decimal, before: TierVersion | null) {
+  const candidate = await transaction.membershipTier.findFirst({
+    where: { isActive: true, threshold: { lte: spend } },
+    orderBy: [{ rank: 'desc' }],
+    include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
+  });
+  const version = candidate?.versions[0] as TierVersion | undefined;
+  return version && (!before || version.rank > before.rank) ? version : null;
+}
+
 export async function accrueMembership(input: { transaction: Transaction; customerProfileId: string; source: MembershipAccrualSource; posSaleId?: string; orderId?: string; netMerchandiseAmount: Prisma.Decimal; now?: Date }) {
   const { transaction, customerProfileId, source, posSaleId, orderId, netMerchandiseAmount } = input;
   if (netMerchandiseAmount.isNegative()) throw new AppError(422, 'INVALID_MEMBERSHIP_AMOUNT', 'Membership amount cannot be negative');
@@ -39,13 +50,7 @@ export async function accrueMembership(input: { transaction: Transaction; custom
   const record = await currentYear(transaction, customerProfileId, year);
   const before = record.activeTierVersion as TierVersion | null;
   const newSpend = record.eligibleNetSpend.plus(netMerchandiseAmount);
-  const candidate = await transaction.membershipTier.findFirst({
-    where: { isActive: true, threshold: { lte: newSpend } },
-    orderBy: [{ rank: 'desc' }],
-    include: { versions: { orderBy: { version: 'desc' }, take: 1 } },
-  });
-  const candidateVersion = candidate?.versions[0] as TierVersion | undefined;
-  const upgraded = candidateVersion && (!before || candidateVersion.rank > before.rank) ? candidateVersion : null;
+  const upgraded = await reachedTier(transaction, newSpend, before);
   const updated = await transaction.customerMembershipYear.update({
     where: { id: record.id },
     data: { eligibleNetSpend: newSpend, ...(upgraded ? { activeTierId: upgraded.tierId, activeTierVersionId: upgraded.id, activatedAt: input.now ?? new Date() } : {}) },
@@ -65,7 +70,11 @@ export async function reverseOrderMembership(transaction: Transaction, orderId: 
   const record = await currentYear(transaction, accrual.customerProfileId, accrual.membershipYear.year);
   // Someone else took it back while this waited for the lock.
   if ((await transaction.membershipAccrual.deleteMany({ where: { id: accrual.id } })).count === 0) return;
-  const spend = record.eligibleNetSpend.minus(accrual.netMerchandiseAmount);
+  await lowerSpend(transaction, record, record.eligibleNetSpend.minus(accrual.netMerchandiseAmount));
+}
+
+/** Writes a smaller yearly spend. A tier it no longer reaches is lost. */
+async function lowerSpend(transaction: Transaction, record: Awaited<ReturnType<typeof currentYear>>, spend: Prisma.Decimal) {
   const tier = record.activeTierVersion;
   if (!tier || tier.threshold.lte(spend)) {
     await transaction.customerMembershipYear.update({ where: { id: record.id }, data: { eligibleNetSpend: spend } });
@@ -80,6 +89,21 @@ export async function reverseOrderMembership(transaction: Transaction, orderId: 
     where: { id: record.id },
     data: { eligibleNetSpend: spend, activeTierId: lower?.id ?? null, activeTierVersionId: lower?.versions[0]?.id ?? null, ...(lower ? {} : { activatedAt: null }) },
   });
+}
+
+/**
+ * A paid order or counter sale is now worth another amount. Corrects the year it
+ * counted in, and the tier with it. Does nothing when it never counted.
+ */
+export async function changeOrderMembership(transaction: Transaction, sale: { orderId: string } | { posSaleId: string }, netMerchandiseAmount: Prisma.Decimal) {
+  const accrual = await transaction.membershipAccrual.findUnique({ where: sale, include: { membershipYear: true } });
+  if (!accrual || accrual.netMerchandiseAmount.equals(netMerchandiseAmount)) return;
+  const record = await currentYear(transaction, accrual.customerProfileId, accrual.membershipYear.year);
+  const spend = record.eligibleNetSpend.minus(accrual.netMerchandiseAmount).plus(netMerchandiseAmount);
+  await transaction.membershipAccrual.update({ where: { id: accrual.id }, data: { netMerchandiseAmount } });
+  if (spend.lt(record.eligibleNetSpend)) return lowerSpend(transaction, record, spend);
+  const upgraded = await reachedTier(transaction, spend, record.activeTierVersion as TierVersion | null);
+  await transaction.customerMembershipYear.update({ where: { id: record.id }, data: { eligibleNetSpend: spend, ...(upgraded ? { activeTierId: upgraded.tierId, activeTierVersionId: upgraded.id, activatedAt: new Date() } : {}) } });
 }
 
 export function membershipSnapshot(tier: TierVersion | null) { return snapshot(tier); }

@@ -368,7 +368,7 @@ Website orders — guest or logged-in — social orders typed in by an Admin, an
 | merchandiseDiscount | decimal | membership discount applied |
 | membershipDiscountPercent | decimal(5,2) | |
 | membershipTierSnapshot | JSON, nullable | tier terms used |
-| manualDiscountPercent, manualDiscountAmount | decimal | given by hand by the Admin on a social order, off the products after any offer; 0 otherwise |
+| manualDiscountPercent, manualDiscountAmount | decimal | given by hand by an Admin, with a social order or later on any online order; off the products after offers and member discount; 0 otherwise |
 | manualDiscountReason | text, nullable | why; for the team only |
 | paymentMethod | enum `WebPaymentMethod` | `qr` or `cod` |
 | paymentStatus | enum `OrderPaymentStatus` | summary kept in sync with the latest `payments` row |
@@ -488,6 +488,20 @@ In-store sales, created with their items in one transaction. Unique on `(staffId
 | paymentMethod | enum `PosPaymentMethod` | `cash`, `qr` or `split` |
 | cashAmount, qrAmount | decimal | always add up to `total` |
 | needsReview | boolean | offline sale that produced negative stock or an inconsistent split |
+| createdAt | datetime | |
+
+### discount_changes
+One row each time an Admin adds, changes or removes the discount of a saved order or counter sale.
+
+| Field | Type | Notes |
+|---|---|---|
+| id | PK | |
+| orderId, posSaleId | FK, nullable | one of the two; cascade delete |
+| changedById, changedByName | FK → User.id (set null), string | who did it |
+| reason | text | why |
+| beforePercent, beforeAmount, beforeReason, afterPercent, afterAmount | | the discount before and after |
+| totalBefore, totalAfter | decimal | |
+| paidBefore, paidAfter | decimal | orders: paid to the store; counter sales: the cash part |
 | createdAt | datetime | |
 
 ### pos_sale_items

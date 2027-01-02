@@ -135,6 +135,8 @@ GET   /api/v1/admin/orders/:id                       order detail (includes scre
 PATCH /api/v1/admin/orders/:id/status                  update status, add tracking ref
 PATCH /api/v1/admin/orders/:id/delivery                correct a PR parcel's receiver before it is booked
 GET   /api/v1/admin/orders/pending-payments               filtered: payments.status = pending_verification
+POST  /api/v1/admin/orders/:id/discount/preview              what another discount would change; saves nothing
+PATCH /api/v1/admin/orders/:id/discount                      add, change or remove the discount of a saved order (see "Changing a saved discount")
 PATCH /api/v1/admin/orders/:id/verify-payment                confirm or reject a payment
 GET   /api/v1/admin/orders/:id/payments/:paymentId/proof     stream the private payment screenshot
 PATCH /api/v1/admin/orders/:id/refund                         { action: request | complete, reason?, reference? }
@@ -157,7 +159,7 @@ booked, tracked and reported like a website order.
 - `discount { percent | amount, reason }` is a discount the Admin gives by hand, like at the till: after any running offer, off the
   products only, never the delivery fee. The reason is required, for the team only. The preview takes it without the reason and
   answers `discount { percent, amount, problem }`. `expectedTotal`, the advance, the courier's cash, membership, reports and emails all
-  use the lower price. `422 DISCOUNT_TOO_LARGE` above the price of the products. It is set when the order is made and not changed later.
+  use the lower price. `422 DISCOUNT_TOO_LARGE` above the price of the products. It can be changed later (see "Changing a saved discount").
 - `amountReceived` is what the customer really paid; the courier collects the rest. Any amount above 0 is accepted for cash on
   delivery, also below the usual advance. The whole total makes it a full payment. `422 PAYMENT_TOO_HIGH` above the total,
   `422 PAYMENT_INCOMPLETE` for a full payment that is short. Left out, it is the website's amount.
@@ -603,6 +605,33 @@ Accepting more than the supplier still owes returns `422 OVER_RECEIPT` unless `a
 - `GET /admin/dashboards/stock-value` answers `{value, units, live:{units,value,variants}, draft:{...}}`.
 - `GET /admin/pos-sales?kind=pr|discount` lists PR giveaways or sales with a manual discount.
 - Stock taken out by a giveaway is logged with reason `pr_giveaway`.
+
+### Changing a saved discount (January 2027)
+
+For a discount that was forgotten or wrong, on any online order (website or social) or counter sale, also an old one:
+
+```
+POST  /api/v1/admin/orders/:id/discount/preview      { discount, paid? }
+PATCH /api/v1/admin/orders/:id/discount              { discount, paid?, reason, expectedTotal, moneyConfirmed? }
+POST  /api/v1/admin/pos-sales/:id/discount/preview   the same for a counter sale
+PATCH /api/v1/admin/pos-sales/:id/discount
+```
+
+- `discount` is `{ percent }` or `{ amount }`, or `null` to remove it. It replaces the old one and comes off the products after any
+  offer and member discount, never off delivery. `422 DISCOUNT_TOO_LARGE` above the price of the products.
+- The preview answers `goods`, `before` and `after` (`percent, amount, total, paid, rest`), `canSplit`, `needsConfirmation`, `courierTold`.
+  For an order `paid` is what the customer paid the store and `rest` what the courier collects; for a counter sale they are cash and QR.
+- Cash on delivery: the money already paid stays and the courier collects the difference. Paid in full by QR: the payment follows the new
+  total. Split counter sale: cash changes first. `paid` overrides this. Whatever an undelivered order still lacks is collected by the
+  courier (it becomes `cod`); a delivered or pickup order paid by QR must be paid in full (`422 PAYMENT_INCOMPLETE`).
+- When money that already changed hands is recorded differently, `moneyConfirmed: true` is needed (`409 MONEY_NOT_CONFIRMED`): the
+  customer really paid that, or got the difference back. No refund task is made.
+- An unpaid website order asks for the new amount. With a screenshot waiting, review it first (`409 PAYMENT_AWAITING_REVIEW`).
+- A parcel already booked: NCM has no call to change its cash, so `courierTold` says what NCM was told. Change it in the NCM portal; checking
+  the courier status reads the new amount back into `shipment.collectionAmount`.
+- Refused (`409 DISCOUNT_NOT_ALLOWED`): cancelled orders and PR giveaways. `409 PRICES_CHANGED` when the total is not `expectedTotal`.
+- Membership spend and tier of the year it counted in are corrected. Dashboards and reports of the original day change too. Stock does
+  not move and no email is sent. Every change is kept in `discount_changes` and returned as `discountChanges` on the detail.
 
 ## Past sales and unknown customers (December 2026)
 

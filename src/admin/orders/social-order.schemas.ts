@@ -1,6 +1,7 @@
 import { OrderSource } from '@prisma/client';
 import { z } from 'zod';
 import { birthdaySchema } from '../../shared/customers/customer.schemas.js';
+import { discountFields, discountReason, percentOrAmount, percentOrAmountError } from '../../shared/orders/manual-discount.schemas.js';
 import { DEFAULT_DELIVERY_TYPE, DELIVERY_TYPES, SELF_PICKUP } from '../../shared/shipping/delivery-types.js';
 
 export const SOCIAL_SOURCES = [OrderSource.instagram, OrderSource.facebook, OrderSource.tiktok, OrderSource.whatsapp, OrderSource.phone, OrderSource.other] as const;
@@ -14,14 +15,6 @@ const branch = z.string().trim().min(1, 'Choose the delivery area').max(120);
 // Nobody collects cash for a pickup, so it is paid in full before it is handed over.
 const pickupIsPaid = (order: { deliveryType: string; paymentMethod: string }) => order.deliveryType !== SELF_PICKUP || order.paymentMethod === 'qr';
 const pickupPaidError = { path: ['paymentMethod'], message: 'A pickup order must be paid in full' };
-
-// A percentage of the goods or a fixed amount off them, like at the till. Delivery is never discounted.
-const discountFields = {
-  percent: z.string().regex(/^\d{1,3}(?:\.\d{1,2})?$/, 'Must be a percentage with at most two decimal places').refine((value) => Number(value) > 0 && Number(value) <= 100, 'The percentage must be more than 0 and at most 100').optional(),
-  amount: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/, 'Enter the discount in rupees').refine((value) => Number(value) > 0, 'The amount must be more than zero').optional(),
-};
-const percentOrAmount = (discount: { percent?: string | undefined; amount?: string | undefined }) => (discount.percent === undefined) !== (discount.amount === undefined);
-const percentOrAmountError = { path: ['percent'], message: 'Give either a percentage or an amount' };
 
 // Without a delivery area the goods are priced and delivery is left open.
 export const socialOrderPreviewBodySchema = z.object({ items, paymentMethod, deliveryType, branch: branch.optional(), discount: z.object(discountFields).strict().refine(percentOrAmount, percentOrAmountError).optional() }).strict().refine(pickupIsPaid, pickupPaidError);
@@ -44,7 +37,7 @@ export const socialOrderBodySchema = z.object({
   deliveryType,
   paymentMethod,
   // Saved with the order, under the Admin's name.
-  discount: z.object({ ...discountFields, reason: z.string().trim().min(3, 'Give a reason of at least 3 characters').max(300) }).strict().refine(percentOrAmount, percentOrAmountError).optional(),
+  discount: z.object({ ...discountFields, reason: discountReason }).strict().refine(percentOrAmount, percentOrAmountError).optional(),
   // The Admin has seen the money arrive; the order starts as confirmed.
   paymentReceived: z.literal(true, 'Confirm that the payment was received'),
   // What the customer really paid. Left out: exactly what the website would ask.

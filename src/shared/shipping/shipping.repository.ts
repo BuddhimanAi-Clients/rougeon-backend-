@@ -63,3 +63,11 @@ export async function replaceEvents(tx: Prisma.TransactionClient, shipmentId: st
 export function updateShipment(tx: Prisma.TransactionClient, id: string, data: Prisma.ShipmentUpdateInput) {
   return tx.shipment.update({ where: { id }, data });
 }
+
+export function orderCash(orderId: string) {
+  return prisma.order.findUnique({ where: { id: orderId }, select: { paymentMethod: true, codCollectionAmount: true } });
+}
+
+export function updateCollection(carrierOrderId: string, collectionAmount: Prisma.Decimal) {
+  return prisma.shipment.updateMany({ where: { carrierOrderId }, data: { collectionAmount } });
+}

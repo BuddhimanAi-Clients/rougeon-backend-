@@ -23,6 +23,7 @@ function orderResponse(order: OrderRecord) {
     refundCompletedAt: order.refundCompletedAt,
     subtotal: order.subtotal.toFixed(2),
     merchandiseDiscount: order.merchandiseDiscount.toFixed(2),
+    manualDiscountAmount: order.manualDiscountAmount.toFixed(2),
     membershipDiscountPercent: order.membershipDiscountPercent.toFixed(2),
     membershipTierSnapshot: order.membershipTierSnapshot,
     shippingFee: order.shippingFee.toFixed(2),

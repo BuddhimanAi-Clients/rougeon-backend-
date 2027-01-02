@@ -253,13 +253,17 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
     }
 
     if (order.refundStatus) throw new AppError(409, 'REFUND_ALREADY_RECORDED', 'A refund has already been recorded for this order.');
-    if (order.paymentStatus !== OrderPaymentStatus.paid || order.advancePaymentAmount.lte(0)) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'The payment must be verified before it can be refunded.');
+    if (order.paymentStatus !== OrderPaymentStatus.paid) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'The payment must be verified before it can be refunded.');
     const shipment = order.shipment;
     if (bookingInProgress(shipment)) throw new AppError(409, 'SHIPMENT_BOOKING_IN_PROGRESS', 'Courier booking is in progress. Try again in a moment.');
     // Only a completed return cancels an order that is booked with the courier.
     const wasReturned = shipment?.bookingStatus === ShipmentBookingStatus.booked && order.status === OrderStatus.cancelled;
     if (shipment?.bookingStatus === ShipmentBookingStatus.booked && !wasReturned) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'This order is with Nepal Can Move. A refund can be requested only after the parcel is returned to the store.');
     if (!wasReturned && order.status !== OrderStatus.confirmed && order.status !== OrderStatus.packed) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'Only confirmed or packed orders may be cancelled before courier handoff.');
+
+    // Nothing was paid (a 100% discount, or all of it to the courier), so the order is only cancelled.
+    const nothingPaid = order.advancePaymentAmount.lte(0);
+    if (nothingPaid && wasReturned) throw new AppError(409, 'REFUND_NOT_ELIGIBLE', 'The customer paid nothing in advance, so there is nothing to return.');
 
     // The completed return has already restored stock.
     if (!wasReturned) {
@@ -269,10 +273,12 @@ export function refundCodOrder(id: string, input: RefundOrderBody) {
     }
     await orderRepository.updateOrderInTransaction(transaction, id, {
       status: OrderStatus.cancelled,
-      refundStatus: RefundStatus.pending,
-      refundAmount: order.advancePaymentAmount,
-      refundReason: input.reason ?? (wasReturned ? 'Order returned to store' : 'Cancelled before courier handoff'),
-      refundRequestedAt: new Date(),
+      ...(nothingPaid ? {} : {
+        refundStatus: RefundStatus.pending,
+        refundAmount: order.advancePaymentAmount,
+        refundReason: input.reason ?? (wasReturned ? 'Order returned to store' : 'Cancelled before courier handoff'),
+        refundRequestedAt: new Date(),
+      }),
     });
     await reverseOrderMembership(transaction, id);
     return orderRepository.findOrderDetailInTransaction(transaction, id);

@@ -48,6 +48,7 @@ turned alerts on.
 2. The customer pays the advance (cash on delivery) or everything (full payment). The Admin checks the money arrived and types the amount; what is left is worked out and is what the courier collects.
 3. The order is created as `confirmed` and stock is deducted at once. From there it follows the website flow: pack, book Nepal Can Move, track.
 4. Self pickup / own rider: when the customer comes to the store or sends their own Pathao or inDrive rider, the Admin chooses that instead of Nepal Can Move. Only the products are charged, in full, and the order is marked handed over (`delivered`) when it leaves the store.
+5. A discount that was forgotten or wrong is fixed on the order page, also after delivery. The page shows what the customer and the courier pay before and after, and keeps who changed it and why. Counter sales work the same way.
 
 ### 1.4 Dashboard & insights
 - Combined view across both channels: today's sales, order counts, low-stock alerts.

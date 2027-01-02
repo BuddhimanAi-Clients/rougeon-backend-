@@ -9,6 +9,7 @@ import {
   updateOrderStatusBodySchema,
   verifyPaymentBodySchema,
 } from './orders-admin.schemas.js';
+import { discountChangeBodySchema, discountChangePreviewBodySchema } from '../../shared/orders/manual-discount.schemas.js';
 import { socialOrderBodySchema, socialOrderPreviewBodySchema } from './social-order.schemas.js';
 
 export const ordersAdminRouter = Router();
@@ -21,5 +22,7 @@ ordersAdminRouter.get('/:id', validateRequest({ params: orderIdParamsSchema }), 
 ordersAdminRouter.get('/:id/payments/:paymentId/proof', orderController.getPaymentProof);
 ordersAdminRouter.patch('/:id/status', validateRequest({ params: orderIdParamsSchema, body: updateOrderStatusBodySchema }), orderController.updateOrderStatus);
 ordersAdminRouter.patch('/:id/delivery', validateRequest({ params: orderIdParamsSchema, body: updateDeliveryBodySchema }), orderController.updateDelivery);
+ordersAdminRouter.post('/:id/discount/preview', validateRequest({ params: orderIdParamsSchema, body: discountChangePreviewBodySchema }), orderController.previewDiscount);
+ordersAdminRouter.patch('/:id/discount', validateRequest({ params: orderIdParamsSchema, body: discountChangeBodySchema }), orderController.changeDiscount);
 ordersAdminRouter.patch('/:id/verify-payment', validateRequest({ params: orderIdParamsSchema, body: verifyPaymentBodySchema }), orderController.verifyPayment);
 ordersAdminRouter.patch('/:id/refund', validateRequest({ params: orderIdParamsSchema, body: refundOrderBodySchema }), orderController.refundCodOrder);

@@ -251,6 +251,7 @@ model User {
   supplierPayments SupplierPayment[] @relation("SupplierPaymentRecorder")
   notificationReads         AdminNotificationRead[]
   pushSubscriptions         PushSubscription[]
+  discountChanges DiscountChange[]
 
   @@map("users")
 }
@@ -588,7 +589,7 @@ model Order {
   merchandiseDiscount Decimal          @default(0) @db.Decimal(12, 2)
   membershipDiscountPercent Decimal    @default(0) @db.Decimal(5, 2)
   membershipTierSnapshot Json?
-  // Given by hand by the Admin who typed in a social order (createdByStaffId).
+  // Given by hand by an Admin, with a social order or later. Later changes are in discountChanges.
   manualDiscountPercent Decimal        @default(0) @db.Decimal(5, 2)
   manualDiscountAmount  Decimal        @default(0) @db.Decimal(12, 2)
   manualDiscountReason  String?        @db.Text
@@ -620,6 +621,7 @@ model Order {
   membershipAccrual MembershipAccrual?
   shipment         Shipment?
   visitEvent       SiteVisitEvent?
+  discountChanges  DiscountChange[]
 
   @@index([userId])
   @@index([customerProfileId])
@@ -819,6 +821,7 @@ model PosSale {
   membershipAccrual MembershipAccrual?
   // The parcel of a PR giveaway sent by courier.
   delivery      Order?
+  discountChanges DiscountChange[]
 
   @@unique([staffId, clientSaleId])
   @@index([staffId])
@@ -828,6 +831,34 @@ model PosSale {
   @@index([manualDiscountKind])
   @@index([createdAt])
   @@map("pos_sales")
+}
+
+/// Every time an Admin adds, changes or removes the discount of a saved order or counter sale.
+model DiscountChange {
+  id            String   @id @default(cuid())
+  orderId       String?
+  posSaleId     String?
+  changedById   String?
+  changedByName String
+  reason        String   @db.Text
+  beforePercent Decimal  @db.Decimal(5, 2)
+  beforeAmount  Decimal  @db.Decimal(12, 2)
+  beforeReason  String?  @db.Text
+  afterPercent  Decimal  @db.Decimal(5, 2)
+  afterAmount   Decimal  @db.Decimal(12, 2)
+  totalBefore   Decimal  @db.Decimal(12, 2)
+  totalAfter    Decimal  @db.Decimal(12, 2)
+  // Orders: what the customer paid the store itself. Counter sales: the cash part.
+  paidBefore    Decimal  @db.Decimal(12, 2)
+  paidAfter     Decimal  @db.Decimal(12, 2)
+  createdAt     DateTime @default(now())
+  order         Order?   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  posSale       PosSale? @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
+  changedBy     User?    @relation(fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([orderId, createdAt])
+  @@index([posSaleId, createdAt])
+  @@map("discount_changes")
 }
 
 model PosSaleItem {

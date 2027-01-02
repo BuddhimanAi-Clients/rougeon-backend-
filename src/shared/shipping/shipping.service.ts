@@ -294,9 +294,24 @@ export async function syncNcmShipment(orderId: string) {
   void pushWaitingNotifications();
 }
 
+/** The cash was corrected in the NCM portal after this order's price changed: read the new amount back. */
+async function refreshCollection(orderId: string) {
+  const shipment = await repository.findByOrderId(orderId);
+  const order = await repository.orderCash(orderId);
+  if (!shipment?.carrierOrderId || !order || order.paymentMethod !== 'cod' || shipment.collectionAmount.equals(order.codCollectionAmount)) return;
+  try {
+    const details = await fetchOrderDetails(shipment.carrierOrderId);
+    if (details?.codCharge) await repository.updateCollection(shipment.carrierOrderId, new Prisma.Decimal(details.codCharge));
+  } catch (error) {
+    // The status itself was read; the amount is tried again next time.
+    logger.warn('NCM cash check failed', { orderId, error: errorText(error) });
+  }
+}
+
 export async function refreshNcmShipment(orderId: string) {
   try {
     await syncNcmShipment(orderId);
+    await refreshCollection(orderId);
   } catch (error) {
     if (error instanceof AppError) throw error;
     logger.warn('NCM status check failed', { orderId, error: errorText(error) });

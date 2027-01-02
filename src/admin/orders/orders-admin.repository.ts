@@ -26,6 +26,7 @@ const orderDetailInclude = {
     orderBy: { id: 'desc' as const },
   },
   shipment: { include: { events: { orderBy: [{ occurredAt: 'asc' as const }, { receivedAt: 'asc' as const }] } } },
+  discountChanges: { orderBy: { createdAt: 'desc' as const } },
 } satisfies Prisma.OrderInclude;
 
 /** Orders made at the till (PR giveaways by courier), in chat or by phone, or on the website. */
@@ -189,6 +190,16 @@ export function updatePayment(
   data: Prisma.PaymentUncheckedUpdateInput,
 ) {
   return transaction.payment.update({ where: { id: paymentId }, data });
+}
+
+/** The newest payment in one of these states; older attempts stay as they were. */
+export async function updateCurrentPaymentAmount(transaction: Prisma.TransactionClient, orderId: string, statuses: PaymentStatus[], amount: Prisma.Decimal) {
+  const payment = await transaction.payment.findFirst({ where: { orderId, status: { in: statuses } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true } });
+  if (payment) await transaction.payment.update({ where: { id: payment.id }, data: { amount } });
+}
+
+export function addDiscountChange(transaction: Prisma.TransactionClient, data: Prisma.DiscountChangeUncheckedCreateInput) {
+  return transaction.discountChange.create({ data });
 }
 
 export function updateOrderInTransaction(
