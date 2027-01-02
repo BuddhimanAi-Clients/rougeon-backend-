@@ -5,12 +5,13 @@ import { lockSale } from '../../pos/sales/sales.repository.js';
 import { AppError } from '../../shared/errors/app-error.js';
 import { changeOrderMembership } from '../../shared/membership/membership.service.js';
 import { assertChangeAgreed, changedDiscount, changeRecord } from '../../shared/orders/manual-discount.js';
+import { assertNoReturns } from '../../shared/orders/returns.js';
 import type { DiscountChangeBody, DiscountChangePreviewBody } from '../../shared/orders/manual-discount.schemas.js';
 import { getPosSale } from './pos-sales-log.service.js';
 
 async function lockedSale(transaction: Prisma.TransactionClient, id: string) {
   await lockSale(transaction, id);
-  const sale = await transaction.posSale.findUnique({ where: { id } });
+  const sale = await transaction.posSale.findUnique({ where: { id }, include: { returns: { where: { cancelledAt: null }, select: { id: true } } } });
   if (!sale) throw new AppError(404, 'POS_SALE_NOT_FOUND', 'POS sale was not found');
   return sale;
 }
@@ -22,6 +23,7 @@ async function lockedSale(transaction: Prisma.TransactionClient, id: string) {
  */
 function planChange(sale: Awaited<ReturnType<typeof lockedSale>>, input: DiscountChangePreviewBody) {
   if (sale.manualDiscountKind === 'pr') throw new AppError(409, 'DISCOUNT_NOT_ALLOWED', 'A PR giveaway is free already');
+  assertNoReturns(sale);
   const goods = sale.subtotal.minus(sale.merchandiseDiscount);
   const off = changedDiscount(input.discount, goods);
   const total = goods.minus(off.amount);

@@ -1,5 +1,6 @@
 import { CustomerProfileState, MembershipAccrualSource, Prisma } from '@prisma/client';
 import { AppError } from '../errors/app-error.js';
+import { returnsNet } from '../orders/returns.js';
 import { accrueMembership } from '../membership/membership.service.js';
 import type { CustomerBirthday } from './customer.schemas.js';
 import { normalizeEmail, normalizeNepalPhone, resolvedDob } from './customer.service.js';
@@ -53,7 +54,7 @@ export async function countOrderForMembership(transaction: Prisma.TransactionCli
   }
   const { membership } = await accrueMembership({
     transaction, customerProfileId: profile.id, source: MembershipAccrualSource.web_order, orderId: order.id,
-    netMerchandiseAmount: order.subtotal.minus(order.merchandiseDiscount).minus(order.manualDiscountAmount), now,
+    netMerchandiseAmount: order.subtotal.minus(order.merchandiseDiscount).minus(order.manualDiscountAmount).plus(await returnsNet(transaction, { orderId: order.id })), now,
   });
   return { profile, eligibleNetSpend: membership.eligibleNetSpend };
 }

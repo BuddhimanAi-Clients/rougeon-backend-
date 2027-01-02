@@ -17,7 +17,7 @@ export const WIPED_TABLES = [
   'membership_accruals', 'customer_membership_years', 'membership_signup_claims',
   'admin_notification_reads', 'admin_notifications',
   'site_visit_events', 'site_visits',
-  'discount_changes',
+  'discount_changes', 'order_return_items', 'order_returns',
   'shipment_events', 'shipments', 'payments', 'order_items', 'orders',
   'pos_sale_items', 'pos_sales',
   'cart_items', 'carts', 'wishlist_items', 'addresses', 'customer_profiles',

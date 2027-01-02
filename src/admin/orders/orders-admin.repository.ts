@@ -3,6 +3,7 @@ import {
   Prisma,
 } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
+import { replacementFacts } from '../../shared/orders/returns.js';
 import { paginationArgs } from '../../shared/http/pagination.js';
 import type { ListOrdersQuery } from './orders-admin.schemas.js';
 import { localDayBounds } from '../../shared/calendar/calendar.service.js';
@@ -27,6 +28,7 @@ const orderDetailInclude = {
   },
   shipment: { include: { events: { orderBy: [{ occurredAt: 'asc' as const }, { receivedAt: 'asc' as const }] } } },
   discountChanges: { orderBy: { createdAt: 'desc' as const } },
+  replacementFor: { include: { order: { select: { id: true, orderNumber: true } }, posSale: { select: { id: true, saleNumber: true } } } },
 } satisfies Prisma.OrderInclude;
 
 /** Orders made at the till (PR giveaways by courier), in chat or by phone, or on the website. */
@@ -78,7 +80,8 @@ export async function listOrders(query: ListOrdersQuery) {
         user: { select: { id: true, name: true, email: true, phone: true } },
         payments: { orderBy: { id: 'desc' }, take: 1 },
         posSale: { select: { id: true, prRecipient: true } },
-        _count: { select: { items: true } },
+        replacementFor: { select: { id: true, balance: true, collectByCourier: true, settledAt: true } },
+        _count: { select: { items: true, returns: { where: { cancelledAt: null } } } },
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       ...paginationArgs(query),
@@ -160,6 +163,8 @@ export function findOrderState(transaction: Prisma.TransactionClient, orderId: s
       items: { orderBy: [{ variantId: 'asc' }, { id: 'asc' }] },
       payments: { where: { status: PaymentStatus.pending_verification } },
       shipment: true,
+      replacementFor: replacementFacts,
+      returns: { where: { cancelledAt: null }, select: { id: true } },
     },
   });
 }
@@ -170,6 +175,7 @@ export function findOrderForRefund(transaction: Prisma.TransactionClient, orderI
     include: {
       items: { orderBy: [{ variantId: 'asc' }, { id: 'asc' }] },
       shipment: true,
+      replacementFor: replacementFacts,
     },
   });
 }

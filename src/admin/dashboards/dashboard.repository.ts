@@ -22,6 +22,8 @@ export async function aggregateSales(start: Date, end: Date) {
         COALESCE(SUM(o."codCollectionAmount") FILTER (WHERE o."paymentMethod" = 'cod'::"WebPaymentMethod" AND o."status" <> ${OrderStatus.delivered}::"OrderStatus"), 0) AS "toCollect"
       FROM "orders" o
       WHERE o."status" <> ${OrderStatus.cancelled}::"OrderStatus"
+        -- Replacements count with their return.
+        AND NOT EXISTS (SELECT 1 FROM "order_returns" r WHERE r."replacementOrderId" = o."id")
         AND EXISTS (
           SELECT 1 FROM "payments" p
           WHERE p."orderId" = o."id" AND p."status" = ${PaymentStatus.success}::"PaymentStatus"
@@ -57,6 +59,7 @@ export async function aggregateProductSales(start: Date, end: Date) {
       FROM "order_items" oi JOIN "orders" o ON o."id" = oi."orderId" JOIN "payments" p ON p."orderId" = o."id"
       WHERE p."status" = ${PaymentStatus.success}::"PaymentStatus" AND p."paidAt" >= ${start} AND p."paidAt" < ${end}
         AND o."status" <> ${OrderStatus.cancelled}::"OrderStatus"
+        AND NOT EXISTS (SELECT 1 FROM "order_returns" r WHERE r."replacementOrderId" = o."id")
       GROUP BY oi."productName"`),
     prisma.$queryRaw<ProductAggregate[]>(Prisma.sql`
       SELECT psi."productName", MAX(psi."productImageUrl") AS "productImageUrl", SUM(psi."qty") AS "units", COALESCE(SUM(psi."price" * psi."qty"), 0) AS "revenue"
@@ -66,6 +69,19 @@ export async function aggregateProductSales(start: Date, end: Date) {
       GROUP BY psi."productName"`),
   ]);
   return { web, pos };
+}
+
+/** Returns recorded in a period: what came back, what was sent instead and the money between them. */
+export function findReturns(start: Date, end: Date) {
+  return prisma.orderReturn.findMany({
+    where: { cancelledAt: null, createdAt: { gte: start, lt: end } },
+    select: {
+      rootPosSaleId: true, creditAmount: true, goodsAmount: true, deliveryCharge: true, balance: true, collectByCourier: true, settledAt: true,
+      order: { select: { source: true } },
+      items: { select: { productName: true, productImageUrl: true, qty: true, price: true } },
+      replacementOrder: { select: { status: true, items: { select: { productName: true, productImageUrl: true, qty: true, price: true } } } },
+    },
+  });
 }
 
 export function findLowStock(threshold: number, includeDrafts = false) {

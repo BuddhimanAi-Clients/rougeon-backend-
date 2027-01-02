@@ -1,5 +1,6 @@
 import { OrderStatus, PaymentStatus, ShipmentBookingStatus } from '@prisma/client';
 import { AppError } from '../errors/app-error.js';
+import { replacementUnpaid, replacementUnpaidError, type ReplacementFacts } from './returns.js';
 import { SELF_PICKUP } from '../shipping/delivery-types.js';
 
 /**
@@ -31,6 +32,7 @@ type OrderFacts = {
   shippingDeliveryType: string;
   payments: ReadonlyArray<{ status: PaymentStatus }>;
   shipment: { bookingStatus: ShipmentBookingStatus } | null;
+  replacementFor?: ReplacementFacts;
 };
 
 /** Why a move that is normally allowed must wait, or null. */
@@ -45,6 +47,7 @@ function blocker(order: OrderFacts, next: OrderStatus) {
       'The customer has sent a payment screenshot. Confirm or reject it before cancelling.',
     );
   }
+  if ((next === OrderStatus.shipped || next === OrderStatus.delivered) && replacementUnpaid(order.replacementFor)) return replacementUnpaidError(order.replacementFor);
   if (
     next === OrderStatus.delivered &&
     order.shipment?.bookingStatus === ShipmentBookingStatus.booked

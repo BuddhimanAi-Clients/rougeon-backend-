@@ -72,7 +72,7 @@ export function computeReport(data: PeriodData) {
     addLine(row, line);
     if (line.channel === 'Website') row.web += line.qty; else row.pos += line.qty;
     row.discounts += line.offerDiscount + line.memberDiscount + line.manualDiscount;
-    if (!row.lastSold || line.at > row.lastSold) row.lastSold = line.at;
+    if (line.qty > 0 && (!row.lastSold || line.at > row.lastSold)) row.lastSold = line.at;
     variantSales.set(line.variantId, row);
   }
   const prUnits = new Map<string, number>();
@@ -157,6 +157,11 @@ export function computeReport(data: PeriodData) {
     if (row.pr) { entry.pr += 1; entry.prUnits += row.units; } else { entry.tickets += 1; entry.units += row.units; entry.net += row.total; entry.discounts += row.manualDiscount + row.memberDiscount; }
     staff.set(row.cashier, entry);
   }
+  for (const row of data.returnRows.filter((entry) => entry.channel === 'POS' && entry.staff !== 'Website')) {
+    const entry = staff.get(row.staff) ?? { tickets: 0, units: 0, net: 0, discounts: 0, pr: 0, prUnits: 0 };
+    entry.units += row.newUnits - row.units; entry.net += row.goods - row.credit;
+    staff.set(row.staff, entry);
+  }
   const staffRows = [...staff.entries()].map(([name, row]) => ({ name, tickets: row.tickets, units: row.units, netSales: rupees(row.net), averageTicket: row.tickets ? rupees(row.net / row.tickets) : 0, discounts: rupees(row.discounts), prTickets: row.pr, prUnits: row.prUnits })).sort((a, b) => b.netSales - a.netSales);
 
   // Customers who bought (named ones; walk-ins and guests are grouped).
@@ -174,8 +179,15 @@ export function computeReport(data: PeriodData) {
     entry.orders += 1; entry.units += row.units; entry.net += row.total; entry.channels.add('POS'); if (row.at > entry.last) entry.last = row.at;
     customers.set(key, entry);
   }
+  for (const row of data.returnRows) {
+    const key = buyerKey(row.channel, row.customer, row.phone);
+    const entry = customers.get(key) ?? { name: row.customer === 'Walk-in' ? 'Walk-in customers' : row.customer === 'Guest' ? 'Website guests' : row.customer, phone: row.customer === 'Guest' ? '' : row.phone, orders: 0, units: 0, net: 0, channels: new Set<string>(), last: row.at };
+    entry.units += row.newUnits - row.units; entry.net += row.goods - row.credit; entry.channels.add(row.channel);
+    customers.set(key, entry);
+  }
   const customerRows = [...customers.values()].map((row) => ({ name: row.name, phone: row.phone, orders: row.orders, units: row.units, netSales: rupees(row.net), channels: [...row.channels].join(' + '), lastPurchase: row.last })).sort((a, b) => b.netSales - a.netSales);
-  const namedBuyers = customerRows.filter((row) => row.name !== 'Walk-in customers' && row.name !== 'Website guests');
+  // Someone who only returned something in this period did not buy.
+  const namedBuyers = customerRows.filter((row) => row.orders > 0 && row.name !== 'Walk-in customers' && row.name !== 'Website guests');
 
   // Money in, by how it was paid.
   const payments = [
@@ -184,6 +196,10 @@ export function computeReport(data: PeriodData) {
     { label: 'Website QR (prepaid)', amount: rupees(sum(webOrders.filter((row) => row.paymentMethod !== 'Cash on delivery'), (row) => row.total)) },
     { label: 'Cash on delivery: advance paid', amount: rupees(sum(webOrders.filter((row) => row.paymentMethod === 'Cash on delivery'), (row) => row.advance)) },
     { label: 'Cash on delivery: collected by courier', amount: rupees(sum(webOrders.filter((row) => row.paymentMethod === 'Cash on delivery'), (row) => row.codToCollect)) },
+    ...(data.returnRows.length || data.refunds.length ? [
+      { label: 'Extra paid for replacements', amount: rupees(sum(data.returnRows.filter((row) => row.balance > 0 && (row.paid || row.byCourier)), (row) => row.balance)) },
+      { label: 'Paid back to customers', amount: -rupees(sum(data.refunds, (row) => row.amount)) },
+    ] : []),
   ];
 
   // Where online orders were agreed: the website, or a chat an Admin typed in.
@@ -191,6 +207,11 @@ export function computeReport(data: PeriodData) {
   for (const row of webOrders) {
     const entry = sources.get(row.source) ?? { orders: 0, units: 0, net: 0 };
     entry.orders += 1; entry.units += row.units; entry.net += row.net;
+    sources.set(row.source, entry);
+  }
+  for (const row of data.returnRows.filter((entry) => entry.source && entry.channel === 'Website')) {
+    const entry = sources.get(row.source) ?? { orders: 0, units: 0, net: 0 };
+    entry.units += row.newUnits - row.units; entry.net += row.goods - row.credit;
     sources.set(row.source, entry);
   }
   const orderSources = [...sources].map(([source, row]) => ({ source, orders: row.orders, units: row.units, netSales: rupees(row.net) })).sort((a, b) => b.netSales - a.netSales);
@@ -220,7 +241,7 @@ export function computeReport(data: PeriodData) {
   const attention = {
     runningOut: variants.filter((variant) => variant.live && variant.coverDays !== null && variant.coverDays <= RUNNING_OUT_DAYS).sort((a, b) => (a.coverDays ?? 0) - (b.coverDays ?? 0)),
     soldOut: variants.filter((variant) => variant.live && variant.stockNow <= 0 && variant.sold > 0).sort((a, b) => b.sold - a.sold),
-    notSelling: variants.filter((variant) => variant.live && variant.stockNow > 0 && variant.sold === 0).sort((a, b) => b.stockRetailValue - a.stockRetailValue),
+    notSelling: variants.filter((variant) => variant.live && variant.stockNow > 0 && variant.sold <= 0).sort((a, b) => b.stockRetailValue - a.stockRetailValue),
     costMissing: variants.filter((variant) => variant.status !== 'archived' && variant.unitCost === null && (variant.sold > 0 || variant.stockNow > 0)).sort((a, b) => b.netSales - a.netSales || b.stockNow - a.stockNow),
   };
 
@@ -238,7 +259,7 @@ export function computeReport(data: PeriodData) {
       averageOrder: transactions ? rupees(all.net / transactions) : 0,
       unitsPerTransaction: transactions ? all.units / transactions : 0,
       averagePerDay: rupees(all.net / data.elapsedDays),
-      shippingCharged: rupees(sum(webOrders, (row) => row.shipping)),
+      shippingCharged: rupees(sum(webOrders, (row) => row.shipping) + sum(data.returnRows, (row) => row.deliveryCharge)),
       costCoverage: ratio(all.costedNet, all.net),
       salesWithoutCost: rupees(costMissingSales),
       discounts: { ...discounts, total: Math.round((discounts.offers + discounts.member + discounts.manual) * 100) / 100 },
@@ -246,6 +267,15 @@ export function computeReport(data: PeriodData) {
       purchases,
       stock,
       refunds: { count: data.refunds.length, amount: rupees(sum(data.refunds, (row) => row.amount)) },
+      returns: {
+        count: data.returnRows.length,
+        units: sum(data.returnRows, (row) => row.units),
+        value: rupees(sum(data.returnRows, (row) => row.credit)),
+        replacements: data.returnRows.filter((row) => row.newUnits > 0).length,
+        replacedValue: rupees(sum(data.returnRows, (row) => row.goods)),
+        // Courier money the store paid itself. Not taken off the profit.
+        courierCost: rupees(sum(data.returnRows, (row) => row.storeDelivery + row.courierRefund)),
+      },
       cancelled: { count: data.cancelled.length, value: rupees(sum(data.cancelled, (row) => row.total)) },
       customers: { buyers: namedBuyers.length, newProfiles: data.newCustomers },
       bestDay: daily.reduce<(typeof daily)[number] | null>((best, day) => (day.total > 0 && (!best || day.total > best.total) ? day : best), null),

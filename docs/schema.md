@@ -23,6 +23,9 @@ This supersedes the original PRD schema in the ways noted in the last section. T
 | `PaymentStatus` | `awaiting_proof`, `pending_verification`, `success`, `failed` |
 | `PosPaymentMethod` | `cash`, `qr`, `split` |
 | `RefundStatus` | `pending`, `completed` (refunds are completed manually by staff) |
+| `ReturnReason` | `wrong_size`, `other_product`, `not_wanted`, `damaged`, `wrong_item`, `missing_item`, `other` |
+| `ReturnFault` | `customer`, `store` |
+| `ReturnMoneyMethod` | `cash`, `qr` |
 | `PaymentQrConfigurationEventType` | `activated`, `deactivated` |
 | `PreferredCalendar` | `AD`, `BS` (Bikram Sambat, for birthdays) |
 | `CustomerProfileState` | `active`, `legacy_unlinked`, `reconciliation_required` |
@@ -489,6 +492,32 @@ In-store sales, created with their items in one transaction. Unique on `(staffId
 | cashAmount, qrAmount | decimal | always add up to `total` |
 | needsReview | boolean | offline sale that produced negative stock or an inconsistent split |
 | createdAt | datetime | |
+
+### order_returns
+Some items of a delivered order or counter sale that came back, and what was given instead.
+
+| Field | Type | Notes |
+|---|---|---|
+| id, returnNumber, requestId | PK, unique | `requestId` comes from the form, so a repeat makes one return |
+| orderId, posSaleId | FK, nullable | exactly one: where the items were bought |
+| rootOrderId, rootPosSaleId | string, nullable | the first purchase, when a replacement is returned again; membership counts there |
+| replacementOrderId | FK → Order, unique, nullable | the new order; null for a refund |
+| reason, fault, note | enums, text | |
+| creditAmount, goodsAmount | decimal | paid for the old items, price of the new ones |
+| deliveryCost, deliveryCharge, courierRefund | decimal | courier fee, the part the customer pays, courier money given back |
+| balance | decimal | above 0 the customer pays, below 0 the store returns it |
+| collectByCourier | boolean | the courier collects the balance |
+| settledAt, settledMethod, settledNote, settledByName | nullable | when an Admin marked the money |
+| createdById, createdByName, createdAt, cancelledAt, cancelledByName | | |
+
+### order_return_items
+| Field | Type | Notes |
+|---|---|---|
+| id, returnId | PK, FK | |
+| sourceItemId, variantId | string | the line of the order or sale, and its variant |
+| productName, productImageUrl, variantSku, variantSize, variantColor | string | copied |
+| qty, price, unitValue | | pieces, price on the bill, what was really paid for one |
+| awaitingQty, goodQty, damagedQty, missingQty | int | always add up to `qty`; only good ones are in stock |
 
 ### discount_changes
 One row each time an Admin adds, changes or removes the discount of a saved order or counter sale.

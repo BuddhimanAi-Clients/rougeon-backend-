@@ -1,5 +1,6 @@
 import { OrderStatus, Prisma, ShipmentBookingStatus } from '@prisma/client';
 import { prisma } from '../../configs/database.config.js';
+import { replacementFacts } from '../orders/returns.js';
 
 export function runTransaction<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) { return prisma.$transaction(operation); }
 
@@ -8,7 +9,7 @@ export function lockOrder(tx: Prisma.TransactionClient, orderId: string) {
 }
 
 export function orderForBooking(tx: Prisma.TransactionClient, id: string) {
-  return tx.order.findUnique({ where: { id }, include: { shipment: true } });
+  return tx.order.findUnique({ where: { id }, include: { shipment: true, replacementFor: replacementFacts } });
 }
 
 /** An order keeps one shipment row, so a retry reuses the failed one. */
